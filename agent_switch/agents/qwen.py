@@ -165,7 +165,7 @@ def _qwen_system_overlay(
 
 
 def _write_qwen_route(
-    config: Path, base: str, key: str, models: list, target, headers: dict,
+    config: Path, command: list, base: str, key: str, models: list, target, headers: dict,
     server_options: ServerOptions, max_tokens: Optional[int],
 ) -> None:
     provider_names = {upstream.server: upstream.name for upstream in target.upstreams}
@@ -191,11 +191,17 @@ def _write_qwen_route(
                 "extra_body": {**extra_body, "model": model_id},
             },
         })
+    # The private QWEN_HOME moves Qwen's default user skill directory.
+    user_skills = Path(os.environ.get("QWEN_HOME") or "~/.qwen") / "skills"
+    user_skills_dir = (
+        _agent_config_path(user_skills, command) if user_skills.is_absolute() else str(user_skills)
+    )
     # Qwen replaces arrays within a provider, so a project's OpenAI catalog needs its own key.
     _write_private_json(config / "settings.json", {
         "env": {env_key: key},
         "modelProviders": {_PROVIDER_ID: entries},
         "providerProtocol": {_PROVIDER_ID: "openai"},
+        "skills": {"directories": [user_skills_dir]},
     })
 
 
@@ -319,7 +325,9 @@ def qwen(
         }
         if compact_at is not None:
             env.update(_qwen_system_overlay(config, command, compact_at = compact_at))
-        _write_qwen_route(config, base, key, models, target, headers, server_options, max_tokens)
+        _write_qwen_route(
+            config, command, base, key, models, target, headers, server_options, max_tokens,
+        )
         # Bare mode skips the settings file that defines the route.
         _run(
             base, entry, env, command, launch = launch, install_hint = install_hint,
