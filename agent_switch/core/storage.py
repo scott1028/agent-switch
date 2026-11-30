@@ -68,6 +68,51 @@ def _read_yaml_object(path: Path) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
+def _parse_jsonc(text: str) -> dict:
+    """Parse JSONC: drop // and /* */ comments outside strings and trailing commas."""
+    kept: list[str] = []
+    in_string = in_block = escaped = False
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if in_block:
+            if char == "*" and text[index + 1 : index + 2] == "/":
+                in_block = False
+                index += 2
+            else:
+                index += 1
+            continue
+        if in_string:
+            kept.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            index += 1
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "/" and text[index + 1 : index + 2] == "/":
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            continue
+        elif char == "/" and text[index + 1 : index + 2] == "*":
+            in_block = True
+            index += 2
+            continue
+        elif char in "}]":
+            # Drop a trailing comma before the closer; a regex could corrupt a string holding ", }".
+            while kept and kept[-1].isspace():
+                kept.pop()
+            if kept and kept[-1] == ",":
+                kept.pop()
+        kept.append(char)
+        index += 1
+    return json.loads("".join(kept))
+
+
 def _read_json_object(path: Path) -> Optional[dict]:
     # {} when missing, None when it cannot be parsed as an object, so the caller leaves a user-managed file untouched rather than clobbering it.
     if not path.exists():

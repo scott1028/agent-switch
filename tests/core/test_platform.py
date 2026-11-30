@@ -2,12 +2,11 @@
 # Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See LICENSE
 # Ported from unsloth_cli/tests/test_start.py (unsloth commit 8e11ba15e); see NOTICE.md.
 
-"""Windows/WSL platform helpers: registry PATH, junctions, WSLENV, quoting."""
+"""Windows/WSL platform helpers: junctions, WSLENV, quoting."""
 
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,61 +15,6 @@ import pytest
 from agent_switch.core import (
     platform as core_platform,
 )
-
-
-def test_refresh_windows_path_noop_off_windows(monkeypatch):
-    monkeypatch.setattr(os, "name", "posix")
-    before = os.environ.get("PATH", "")
-    monkeypatch.setenv("PATH", before)
-    core_platform._refresh_windows_path()
-    assert os.environ.get("PATH", "") == before
-
-
-def test_refresh_windows_path_merges_registry_hives(monkeypatch):
-    # Fake Windows registry PATH values written after this process started.
-    hkcu, hklm = object(), object()
-    reg = {
-        (hkcu, "Environment"): r"C:\existing;C:\Users\me\hermes\bin",
-        (
-            hklm,
-            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-        ): r"C:\Windows\System32",
-    }
-
-    class _Key:
-        def __init__(self, value):
-            self._value = value
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    def open_key(root, sub):
-        if (root, sub) in reg:
-            return _Key(reg[(root, sub)])
-        raise OSError("missing hive")
-
-    fake_winreg = SimpleNamespace(
-        HKEY_CURRENT_USER = hkcu,
-        HKEY_LOCAL_MACHINE = hklm,
-        OpenKey = open_key,
-        QueryValueEx = lambda key, name: (key._value, 1),
-    )
-    monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(os, "pathsep", ";")
-    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
-    monkeypatch.setenv("PATH", r"C:\custom;C:\existing")
-
-    core_platform._refresh_windows_path()
-
-    assert os.environ["PATH"].split(";") == [
-        r"C:\custom",
-        r"C:\existing",
-        r"C:\Users\me\hermes\bin",
-        r"C:\Windows\System32",
-    ]
 
 
 def test_create_directory_junction_uses_windows_mklink(tmp_path, monkeypatch):

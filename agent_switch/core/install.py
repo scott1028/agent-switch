@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See LICENSE
 
-"""PATH augmentation, agent resolution with install dirs, version probes and installs."""
+"""PATH augmentation, agent resolution with install dirs, and version probes."""
 
 import contextlib
 import os
@@ -9,22 +9,15 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from typing import Optional
-
-import typer
 
 from agent_switch._coding_agents import (
     deepseek_harness_executables_on_path,
     is_deepseek_harness_executable,
 )
 from agent_switch.core.options import _fail
-from agent_switch.core.platform import (
-    _powershell_quote,
-    _refresh_windows_path,
-    _wsl_windows_executable,
-)
+from agent_switch.core.platform import _powershell_quote
 
 
 def _npm_install_hint(package: str, *, ignore_scripts: bool = False) -> str:
@@ -152,170 +145,25 @@ def _which_deepseek_harness_with_install_dirs() -> Optional[str]:
     return None
 
 
-def _install_source(install_hint: str) -> Optional[str]:
-    """The first http(s) URL an install hint fetches, or None (e.g. an npm install)."""
-    match = re.search(r"https?://[^\s'\")]+", install_hint)
-    return match.group(0) if match else None
-
-
-def _pinned_raw_github_commit(source: str) -> Optional[str]:
-    """Return the immutable full commit in a raw GitHub URL, if present."""
-    match = re.match(
-        r"^https://raw\.githubusercontent\.com/[^/]+/[^/]+/([0-9a-f]{40})/",
-        source,
-        flags = re.IGNORECASE,
-    )
-    return match.group(1).lower() if match else None
-
-
-def _npm_executable() -> Optional[str]:
-    executable = _prefer_windows_cmd_sibling(shutil.which("npm"))
-    if executable and not _wsl_windows_executable([executable]):
-        return executable
-    if executable:
-        # WSL inherits the Windows PATH, so the rejected shim may shadow a native npm.
-        for directory in os.get_exec_path():
-            candidate = _prefer_windows_cmd_sibling(shutil.which("npm", path = directory))
-            if candidate and not _wsl_windows_executable([candidate]):
-                return candidate
-    return None
-
-
-def _install_command(install_hint: str) -> tuple[list[str], Optional[dict]]:
-    if not re.match(r"^\s*npm(?:\s|$)", install_hint):
-        if os.name == "nt":
-            return (
-                [
-                    "powershell",
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-Command",
-                    install_hint,
-                ],
-                None,
-            )
-        return ["/bin/sh", "-c", install_hint], None
-
-    npm = _npm_executable()
-    if npm is None:
-        _fail(
-            "npm is required to install this agent, but no native system npm was found. "
-            "Install Node.js with npm, then re-run."
-        )
-    args = shlex.split(install_hint)
-    env = dict(os.environ)
-    # dirname, not Path().parent: Path picks its flavour from os.name, which the tests override. Empty means npm is a bare name; prepending "" would put the cwd on PATH.
-    npm_dir = os.path.dirname(npm)
-    current_path = env.get("PATH", "")
-    if npm_dir:
-        env["PATH"] = os.pathsep.join([npm_dir, current_path]) if current_path else npm_dir
-    if os.name == "nt":
-        command = "& " + " ".join(_powershell_quote(arg) for arg in [npm, *args[1:]])
-        return (
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                command,
-            ],
-            env,
-        )
-    return [npm, *args[1:]], env
-
-
-def _install_agent(name: str, install_hint: str) -> Optional[str]:
-    # Missing agent under --launch: offer to run its documented install command, then re-resolve it on PATH. Consent-based, and a non-interactive stdin cannot answer the prompt, so both the no-TTY and declined cases return None and let the caller print the hint and exit.
-    if not sys.stdin.isatty():
-        return None
-    typer.echo(f"`{name}` is not installed.")
-    # Make the supply-chain risk explicit before the prompt: these are the vendors' own installers (curl | bash, irm | iex, npm), run with the user's privileges, and nothing checks a signature or hash on the fetched content. Naming the source turns a blind "yes" into informed consent.
-    source = _install_source(install_hint)
-    if source:
-        pinned_commit = _pinned_raw_github_commit(source)
-        if pinned_commit:
-            warning = (
-                "Security warning: This will download and execute a third-party script "
-                f"from {source} with your privileges. agent-switch pins this content to "
-                f"immutable upstream commit {pinned_commit}, but does not independently "
-                "verify or sandbox it. Continue only if you trust this source and commit."
-            )
-        else:
-            warning = (
-                "Security warning: This will download and execute an unverified third-party "
-                f"script from {source} with your privileges. agent-switch does not pin or verify "
-                "the downloaded content. Continue only if you trust this source."
-            )
-    else:
-        warning = (
-            f"This will RUN `{install_hint}` with your privileges; "
-            "there is no signature or hash check."
-        )
-    typer.secho(warning, fg = "yellow", err = True)
-    if not typer.confirm(f"Install `{name}` now with `{install_hint}`?", default = False):
-        return None
-    install_command, install_env = _install_command(install_hint)
-    try:
-        result = subprocess.run(install_command, env = install_env)
-    except OSError as exc:
-        _fail(
-            f"Could not run the install command: {exc}. "
-            f"Run it yourself, then re-run: {install_hint}"
-        )
-    if result.returncode != 0:
-        message = f"Install command failed. Run it yourself, then re-run: {install_hint}"
-        if os.name == "nt":
-            # A hand-run retry can still hit the policy; point at the one-time per-user fix.
-            message += (
-                "\nIf it fails because running scripts is disabled (PSSecurityException), "
-                "allow local scripts for your user, then retry:\n"
-                "  Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned"
-            )
-        _fail(message)
-    # Resolve the freshly installed agent without a shell restart: pull registry PATH (Windows) plus well-known install dirs the installer may not have added to PATH.
-    _refresh_windows_path()
-    _augment_path_with_install_dirs()
-    executable = shutil.which(name)
-    if executable is None:
-        _fail(
-            f"`{name}` installed but isn't on PATH yet. Open a new shell (or add it to "
-            f"PATH), then re-run. Install command: {install_hint}"
-        )
-    return executable
-
-
-def _resolve_or_install_agent(name: str, install_hint: str, resolver) -> str:
+def _resolve_agent(name: str, install_hint: str, resolver) -> str:
     executable = resolver(name)
-    invalid_executable = None
-    if executable is not None:
-        if name != "dsh" or is_deepseek_harness_executable(executable):
-            return executable
-        invalid_executable = executable
-        executable = _which_deepseek_harness_with_install_dirs()
-        if executable is not None:
-            return executable
-
-    executable = _install_agent(name, install_hint)
-    if executable is not None:
-        if name != "dsh" or is_deepseek_harness_executable(executable):
-            return executable
-        invalid_executable = executable
     if name == "dsh":
-        executable = _which_deepseek_harness_with_install_dirs()
-        if executable is not None:
+        if executable is not None and is_deepseek_harness_executable(executable):
             return executable
-
-    if invalid_executable is not None:
-        _fail(
-            f"`{invalid_executable}` is not DeepSeek Harness. Install DeepSeek Harness "
-            f"with: {install_hint}"
-        )
+        harness = _which_deepseek_harness_with_install_dirs()
+        if harness is not None:
+            return harness
+        if executable is not None:
+            _fail(
+                f"`{executable}` is not DeepSeek Harness. Install DeepSeek Harness "
+                f"with: {install_hint}"
+            )
+    elif executable is not None:
+        return executable
     _fail(f"`{name}` not found on PATH. Install it with: {install_hint}")
 
 
 def _require_agent_for_launch(name: str, install_hint: str, launch: bool) -> Optional[str]:
     if not launch:
         return None
-    return _resolve_or_install_agent(name, install_hint, _which_with_install_dirs)
+    return _resolve_agent(name, install_hint, _which_with_install_dirs)

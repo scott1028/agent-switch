@@ -125,21 +125,17 @@ def test_opencode_command_detects_v2_installed_as_opencode(monkeypatch, version,
     assert opencode_agent._opencode_command() == ("opencode", expected_v2)
 
 
-def test_declined_opencode_subagent_install_stops_before_connect(monkeypatch):
-    installs = []
+def test_missing_opencode_subagent_stops_before_connect(monkeypatch):
     set_start_attr(monkeypatch, "_which_with_install_dirs", lambda _: None)
-    set_start_attr(monkeypatch, "_install_agent",
-        lambda name, hint: installs.append((name, hint)),
-    )
     set_start_attr(monkeypatch, "_connect",
-        lambda *a, **k: pytest.fail("declined install must stop before model connection"),
+        lambda *a, **k: pytest.fail("missing executable must stop before model connection"),
     )
 
     result = CliRunner().invoke(start.start_app, ["opencode", "--provider", "vllm", "--as-subagent"])
 
     assert result.exit_code == 1
-    assert len(installs) == 1
-    assert installs[0][0] == "opencode"
+    assert "`opencode` not found on PATH" in result.output
+    assert "opencode-ai" in result.output
 
 
 def test_opencode_v2_install_hint_names_the_v2_package(monkeypatch):
@@ -163,9 +159,6 @@ def test_opencode_no_launch_resolves_generation_without_installing(monkeypatch):
     set_start_attr(monkeypatch, "_which_with_install_dirs",
         lambda name: resolved.append(name)
         or ("/home/me/.opencode/bin/opencode2" if name == "opencode2" else None),
-    )
-    set_start_attr(monkeypatch, "_install_agent",
-        lambda *args: pytest.fail("--no-launch must not install an agent"),
     )
     set_start_attr(monkeypatch, "_connect", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError)
     )

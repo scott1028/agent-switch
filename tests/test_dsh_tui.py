@@ -298,6 +298,7 @@ def test_wsl_windows_tui_is_refused(args, fake_vllm, monkeypatch):
 
 
 def test_launch_without_a_terminal_is_refused_before_server_traffic(fake_vllm, monkeypatch):
+    set_start_attr(monkeypatch, "_which_dsh_tui", lambda: "dsh-tui")
     monkeypatch.setattr(
         subprocess, "run", lambda *args, **kwargs: pytest.fail("must not launch")
     )
@@ -433,7 +434,6 @@ def test_foreign_tui_alone_is_refused(fake_vllm, short_root, monkeypatch, tmp_pa
     _stub(shadow, "dsh-tui")
     _stub(shadow, "dsh", _HARNESS_MARKER)
     _launchable(monkeypatch, tmp_path, shadow)
-    set_start_attr(monkeypatch, "_install_agent", lambda *args: None)
     result, captured = _launch(monkeypatch, ["dsh-tui", "--url", BASE])
     assert result.exit_code == 1, result.output
     assert "is not the DeepSeek Harness TUI" in result.output
@@ -727,6 +727,7 @@ def test_deep_session_home_is_refused_before_server_traffic(fake_vllm, monkeypat
     assert recipe.exit_code == 1, recipe.output
     assert "AGENT_SWITCH_HOME" in recipe.output
     set_start_attr(monkeypatch, "_get_has_terminal", lambda: True)
+    set_start_attr(monkeypatch, "_which_dsh_tui", lambda: "dsh-tui")
     launch = _invoke("dst", "--url", BASE)
     assert launch.exit_code == 1, launch.output
     assert "AGENT_SWITCH_HOME" in launch.output

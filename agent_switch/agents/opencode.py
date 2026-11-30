@@ -80,7 +80,7 @@ from agent_switch.core.options import (
 from agent_switch.core.platform import _wsl_windows_executable
 from agent_switch.core.session import _agent_config_path, _session_config
 from agent_switch.core.skills import load_skills, write_skills
-from agent_switch.core.storage import _read_json_object, _subdict, _write_private_json
+from agent_switch.core.storage import _parse_jsonc, _read_json_object, _subdict, _write_private_json
 from agent_switch.providers.utils import get_has_custom_authorization
 
 
@@ -415,51 +415,6 @@ def _opencode_provider(
     }
 
 
-def _parse_jsonc(text: str) -> dict:
-    """Parse the JSONC OpenCode accepts: drop // and /* */ comments outside strings and trailing commas."""
-    kept: list[str] = []
-    in_string = in_block = escaped = False
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if in_block:
-            if char == "*" and text[index + 1 : index + 2] == "/":
-                in_block = False
-                index += 2
-            else:
-                index += 1
-            continue
-        if in_string:
-            kept.append(char)
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            index += 1
-            continue
-        if char == '"':
-            in_string = True
-        elif char == "/" and text[index + 1 : index + 2] == "/":
-            while index < len(text) and text[index] != "\n":
-                index += 1
-            continue
-        elif char == "/" and text[index + 1 : index + 2] == "*":
-            in_block = True
-            index += 2
-            continue
-        elif char in "}]":
-            # Drop a trailing comma before the closer; a regex could corrupt a string holding ", }".
-            while kept and kept[-1].isspace():
-                kept.pop()
-            if kept and kept[-1] == ",":
-                kept.pop()
-        kept.append(char)
-        index += 1
-    return json.loads("".join(kept))
-
-
 def _opencode_global_mcp(v2: bool = False) -> tuple[dict, dict]:
     """The legacy name->server entries and OpenCode 2's native mcp.servers of the user's global configs.
 
@@ -693,6 +648,11 @@ def opencode(
     skill_set: Optional[list[str]] = _SKILL_SET_OPTION,
 ):
     """Point OpenCode at a local model server and start it."""
+    alias = ctx.meta.get(_ALIAS_META)
+    command_name, opencode_v2 = _opencode_command()
+    install_hint = _npm_install_hint("@opencode/cli@latest" if opencode_v2 else "opencode-ai")
+    if not alias:
+        _require_agent_for_launch(command_name, install_hint, launch)
     # Validate the MCP selection before _connect, so a registry error fails fast.
     mcp_servers = load_mcp_servers(
         mcp,
@@ -727,15 +687,10 @@ def opencode(
             as_subagent = as_subagent,
             persist = persist,
         )
-    alias = ctx.meta.get(_ALIAS_META)
     if alias and as_subagent:
         _fail("--as-subagent is not supported for agent aliases.")
-    command_name, opencode_v2 = _opencode_command()
-    install_hint = _npm_install_hint("@opencode/cli@latest" if opencode_v2 else "opencode-ai")
     if alias:
         _check_alias(alias)
-    else:
-        _require_agent_for_launch(command_name, install_hint, launch)
     should_copy_skills = bool(skills and _wsl_windows_executable([command_name]))
     if should_copy_skills:
         typer.echo(

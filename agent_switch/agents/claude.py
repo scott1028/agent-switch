@@ -547,6 +547,14 @@ def claude(
     if global_project_plans is not None:
         _write_global_project_plans(ctx.meta.get(_ALIAS_META), global_project_plans)
         return
+    alias = ctx.meta.get(_ALIAS_META)
+    install_hint = (
+        "irm https://claude.ai/install.ps1 | iex"
+        if os.name == "nt"
+        else "curl -fsSL https://claude.ai/install.sh | bash"
+    )
+    if not alias:
+        _require_agent_for_launch("claude", install_hint, launch)
     # Validate the MCP selection before _connect, so a registry error fails fast.
     mcp_servers = load_mcp_servers(
         mcp,
@@ -579,18 +587,10 @@ def claude(
             as_subagent = as_subagent,
             persist = persist,
         )
-    alias = ctx.meta.get(_ALIAS_META)
     if alias and as_subagent:
         _fail("--as-subagent is not supported for agent aliases.")
-    install_hint = (
-        "irm https://claude.ai/install.ps1 | iex"
-        if os.name == "nt"
-        else "curl -fsSL https://claude.ai/install.sh | bash"
-    )
     if alias:
         _check_alias(alias)
-    else:
-        _require_agent_for_launch("claude", install_hint, launch)
     if target is None:
         # Native launch: claude keeps its own model, login, settings and MCP servers; the
         # mounted servers are only added through --mcp-config (no --strict-mcp-config).

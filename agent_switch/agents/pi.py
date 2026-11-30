@@ -698,6 +698,15 @@ def pi(
     skill_set: Optional[list[str]] = _SKILL_SET_OPTION,
 ):
     """Point Pi (coding agent) at a local model server and start it."""
+    alias = ctx.meta.get(_ALIAS_META)
+    install_hint = _npm_install_hint(
+        "@earendil-works/pi-coding-agent",
+        ignore_scripts = True,
+    )
+    if as_subagent and (url or provider) and not _PI_SUBAGENT_EXTENSION.is_file():
+        _fail(f"Missing Pi subagent extension: {_PI_SUBAGENT_EXTENSION}")
+    if not alias:
+        _require_agent_for_launch("pi", install_hint, launch)
     # Validate the MCP selection before _connect, so a registry error fails fast.
     mcp_servers = load_mcp_servers(
         mcp,
@@ -732,7 +741,6 @@ def pi(
             as_subagent = as_subagent,
             persist = persist,
         )
-    alias = ctx.meta.get(_ALIAS_META)
     if alias and as_subagent:
         _fail("--as-subagent is not supported for agent aliases.")
     if alias and skills:
@@ -747,16 +755,8 @@ def pi(
             "pi aliases run natively only: the alias sets its own PI_CODING_AGENT_DIR, so --url "
             "cannot route it; drop --url/--provider or use `agent-switch pi`."
         )
-    install_hint = _npm_install_hint(
-        "@earendil-works/pi-coding-agent",
-        ignore_scripts = True,
-    )
-    if as_subagent and not _PI_SUBAGENT_EXTENSION.is_file():
-        _fail(f"Missing Pi subagent extension: {_PI_SUBAGENT_EXTENSION}")
     if alias:
         _check_alias(alias)
-    else:
-        _require_agent_for_launch("pi", install_hint, launch)
     should_copy_skills = bool(skills and _wsl_windows_executable(["pi"]))
     if should_copy_skills:
         typer.echo(

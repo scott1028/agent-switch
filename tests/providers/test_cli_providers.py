@@ -296,7 +296,7 @@ def test_two_urls_refuse_a_typed_api_key_that_equals_the_env_var(cli, fake_serve
 def test_two_urls_run_on_when_only_the_env_var_gave_an_api_key(cli, fake_server_pair, monkeypatch):
     a, b = fake_server_pair
     _openai_pair(a, b)
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode = 0))
     monkeypatch.setenv("AGENT_SWITCH_API_KEY", "demo-key")
     result = cli("opencode", "--url", f"a:{a.base}", "--url", f"b:{b.base}")
@@ -311,7 +311,7 @@ def test_two_urls_pi_lists_every_servers_model(cli, fake_server_pair, monkeypatc
     monkeypatch.setenv("HOME", str(tmp_path / "pi-home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "pi-home"))
     monkeypatch.delenv("PI_CODING_AGENT_DIR", raising = False)
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode = 0))
     monkeypatch.setenv("AGENT_SWITCH_API_KEY", "demo-key")
     result = cli("pi", "--url", f"a:{a.base}", "--url", f"b:{b.base}", "--persist")
@@ -329,7 +329,7 @@ def test_two_urls_omp_gets_the_proxy_token_through_the_env(cli, fake_server_pair
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "omp-home"))
     for name in ("OMP_PROFILE", "PI_PROFILE", "PI_CODING_AGENT_DIR", "PI_CONFIG_DIR"):
         monkeypatch.delenv(name, raising = False)
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     seen = {}
 
     def fake_run(command, env):
@@ -405,7 +405,7 @@ def test_provider_only_sends_an_env_var_key_whole(cli, fake_server, monkeypatch)
 def test_two_urls_launch_through_the_proxy(cli, fake_server_pair, tmp_path, monkeypatch):
     a, b = fake_server_pair
     _openai_pair(a, b)
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     seen = {}
 
     def fake_run(command, env):
@@ -445,7 +445,7 @@ def test_two_urls_launch_through_the_proxy(cli, fake_server_pair, tmp_path, monk
 def test_two_urls_positional_model_names_the_server(cli, fake_server_pair, tmp_path, monkeypatch):
     a, b = fake_server_pair
     _openai_pair(a, b)
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     seen = {}
 
     def fake_run(command, env):
@@ -464,7 +464,7 @@ def test_two_urls_positional_model_names_the_server(cli, fake_server_pair, tmp_p
 def test_two_urls_take_their_own_api_key_and_remember_them(cli, fake_server_pair, tmp_path, monkeypatch):
     a, b = fake_server_pair
     _openai_pair(a, b)
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     seen = {}
 
     def fake_run(command, env):
@@ -521,7 +521,7 @@ def test_two_urls_on_one_base_use_their_own_key_everywhere(cli, fake_server, tmp
         "POST", "/v1/chat/completions", body = {"choices": [{"message": {"content": "ok"}}]}
     )
     core_storage._remember_key(core_storage._provider_key_cache_path(), fake_server.base, "KA")
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda name, hint, resolver: name)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
     seen = {}
 
     def fake_run(command, env):

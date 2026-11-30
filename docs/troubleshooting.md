@@ -98,8 +98,8 @@ pnpm remove -g @deepseek-ai/dsh
 which -a dsh
 ```
 
-If `which -a dsh` now prints nothing, install dsh with npm. This is the command agent-switch offers
-on Linux and macOS:
+If `which -a dsh` now prints nothing, install dsh with npm. agent-switch prints this manual command
+on Linux and macOS.
 
 ```sh
 npm install -g --prefix ~/.local @deepseek-ai/dsh

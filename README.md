@@ -2,8 +2,8 @@
 
 ![agent-switch mascot](docs/mascot.png)
 
-**Run Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi), or DeepSeek Harness on your own model
-server with one command. Your usual agent settings stay unchanged.**
+**Run Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi), Qwen Code, or DeepSeek Harness on your
+own model server with one command. Your usual agent settings stay unchanged.**
 
 ![agent-switch starts OpenCode and lists the models from the connected servers](docs/agent-switch-opencode.gif)
 
@@ -17,9 +17,12 @@ server with one command. Your usual agent settings stay unchanged.**
 | **Your own servers** | Works with the model servers people usually run: Ollama, LM Studio, llama-server, vLLM, and other OpenAI-compatible servers. | `agent-switch codex --provider ollama` |
 | **Your setup stays as it is** | Leave out `--url` and `--provider`, and the agent runs as usual, with its own model, account, and settings. | `agent-switch claude` |
 | **Keep your main model** | The agent keeps its usual model and gets a local model as a helper it can hand work to. | `agent-switch claude --url http://127.0.0.1:8080 --as-subagent` |
-| **Agents** | Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi, `omp`), and DeepSeek Harness (`dsh`, `dsh-tui`, or `dst`). | `agent-switch pi --provider lmstudio` |
+| **Agents** | Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi, `omp`), Qwen Code (`qwen`), and DeepSeek Harness (`dsh`, `dsh-tui`, or `dst`). | `agent-switch pi --provider lmstudio` |
 
 ## Install
+
+Install the agent you want to run. If agent-switch cannot find its executable, it exits and prints
+that agent's manual install command.
 
 ### From source
 
@@ -158,6 +161,20 @@ agent-switch claude --skill-set https://github.com/gamedev-skills/awesome-gamede
 - Edits show up live. If renaming rewrites `SKILL.md`, edit the source and restart to refresh the copy.
 
 [Skill paths, file handling, and name clashes](docs/reference.md#session-skills).
+
+## Qwen Code
+
+Use Qwen Code with its own login, or point it at your model server. Add `--persist` to keep
+a routed conversation, then pass Qwen's `--continue` after `--` from the same project.
+
+```sh
+qwen --version
+agent-switch qwen
+agent-switch qwen --url http://127.0.0.1:8080 --persist
+agent-switch qwen --url http://127.0.0.1:8080 --persist -- --continue
+```
+
+Tested with Qwen Code 0.29.1. [Qwen Code setup and routing](docs/reference.md#qwen-code).
 
 ## DeepSeek Harness
 

@@ -120,53 +120,6 @@ def _powershell_quote(arg: str) -> str:
     return "'" + arg.replace("'", "''") + "'"
 
 
-def _refresh_windows_path() -> None:
-    # Merge Windows registry PATH hives after the current process PATH so a freshly installed agent is visible without changing existing precedence.
-    if os.name != "nt":
-        return
-    try:
-        import winreg
-    except Exception:
-        return
-
-    entries = []
-    seen = set()
-
-    def add_path(value: str) -> bool:
-        added = False
-        for entry in str(value).split(os.pathsep):
-            entry = entry.strip()
-            if not entry:
-                continue
-            key = os.path.normcase(entry).casefold()
-            if key in seen:
-                continue
-            seen.add(key)
-            entries.append(entry)
-            added = True
-        return added
-
-    add_path(os.environ.get("PATH", ""))
-    added_registry = False
-    hives = (
-        (winreg.HKEY_CURRENT_USER, "Environment"),
-        (
-            winreg.HKEY_LOCAL_MACHINE,
-            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-        ),
-    )
-    for root, sub in hives:
-        try:
-            with winreg.OpenKey(root, sub) as key:
-                value, _ = winreg.QueryValueEx(key, "Path")
-        except OSError:
-            continue
-        if value:
-            added_registry = add_path(os.path.expandvars(str(value))) or added_registry
-    if added_registry:
-        os.environ["PATH"] = os.pathsep.join(entries)
-
-
 _NPM_CMD_SHIM_HEAD = (
     "@ECHO off\n"
     "GOTO start\n"

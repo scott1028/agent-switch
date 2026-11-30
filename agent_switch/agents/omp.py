@@ -986,6 +986,9 @@ def omp(
     """Point OMP (oh-my-pi coding agent) at a local model server and start it."""
     if as_subagent:
         _fail("--as-subagent is not supported for omp yet.")
+    alias = ctx.meta.get(_ALIAS_META)
+    if not alias:
+        _require_agent_for_launch("omp", _OMP_INSTALL_HINT, launch)
     # Validate the MCP selection before anything else, so a registry error fails fast.
     mcp_servers = load_mcp_servers(
         mcp,
@@ -1018,7 +1021,6 @@ def omp(
             model_load = model_load,
             persist = persist,
         )
-    alias = ctx.meta.get(_ALIAS_META)
     if alias and (target is not None or skills is not None or mcp_servers is not None):
         # `omp --profile <name> --alias` makes an alias that selects a profile, and a profile
         # ignores PI_CODING_AGENT_DIR (packages/utils/src/dirs.ts:366), so the session
@@ -1038,8 +1040,6 @@ def omp(
         _check_omp_mcp_values(mcp_servers, is_stdio_wrapped = os.name != "nt")
     if alias:
         _check_alias(alias)
-    else:
-        _require_agent_for_launch("omp", _OMP_INSTALL_HINT, launch)
     yolo_flags = _yolo_command_flags("omp", yolo)
     if target is not None:
         _run_omp_session(

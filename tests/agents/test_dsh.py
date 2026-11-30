@@ -50,7 +50,6 @@ def test_unsupported_agents_reject_as_subagent(agent, flag):
 def test_dsh_rejects_an_unrelated_executable_before_connect(monkeypatch):
     set_start_attr(monkeypatch, "_which_with_install_dirs", lambda _: "/usr/bin/dsh")
     set_start_attr(monkeypatch, "is_deepseek_harness_executable", lambda _: False)
-    set_start_attr(monkeypatch, "_install_agent", lambda *_: None)
     set_start_attr(monkeypatch, "_connect",
         lambda *args, **kwargs: pytest.fail("the wrong dsh must be rejected before connection"),
     )
@@ -78,11 +77,8 @@ def test_dsh_resolver_searches_past_an_unrelated_earlier_path_entry(monkeypatch,
     set_start_attr(monkeypatch, "is_deepseek_harness_executable",
         lambda executable: Path(executable).parent == harness_dir,
     )
-    set_start_attr(monkeypatch, "_install_agent",
-        lambda *_: pytest.fail("an existing later Harness must be used without reinstalling"),
-    )
 
-    resolved = core_install._resolve_or_install_agent(
+    resolved = core_install._resolve_agent(
         "dsh",
         "npm install -g @deepseek-ai/dsh",
         core_install._which_with_install_dirs,
@@ -1034,7 +1030,7 @@ def test_routed_dsh_skill_set_injects_nested_skills(fake_vllm, tmp_path, dsh_ski
 
 def test_dsh_skill_persisted_launch_clears_row_and_entries(fake_vllm, tmp_path, monkeypatch, dsh_skill_sources):
     _, source = dsh_skill_sources
-    set_start_attr(monkeypatch, "_resolve_or_install_agent", lambda command, *_: command)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda command, *_: command)
     args = ["dsh", "--url", BASE, "--persist"]
     first = _capture_launch(monkeypatch, [*args, "--skill", str(source)])
     session = tmp_path / "agents" / "dsh"

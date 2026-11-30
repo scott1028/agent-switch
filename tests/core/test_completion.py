@@ -99,3 +99,14 @@ def test_installed_line_loads_the_completion(tmp_path, monkeypatch):
         ["bash", "-ic", "complete -p agent-switch"], capture_output = True, text = True, timeout = 60
     )
     assert "_agent_switch_completion_with_aliases" in result.stdout, result.stderr
+
+
+def test_bash_completion_suggests_qwen(monkeypatch):
+    monkeypatch.setenv("_AGENT_SWITCH_COMPLETE", "complete_bash")
+    monkeypatch.setenv("COMP_WORDS", "agent-switch qw")
+    monkeypatch.setenv("COMP_CWORD", "1")
+
+    result = _invoke()
+
+    assert result.exit_code == 0, result.output
+    assert "qwen" in result.output.splitlines()

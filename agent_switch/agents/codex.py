@@ -768,6 +768,11 @@ def codex(
     skill_set: Optional[list[str]] = _SKILL_SET_OPTION,
 ):
     """Point OpenAI Codex at a local model server and start it."""
+    alias = ctx.meta.get(_ALIAS_META)
+    install_hint = _npm_install_hint("@openai/codex")
+    executable = None
+    if not alias or url or provider:
+        executable = _require_agent_for_launch("codex", install_hint, launch)
     # Validate the MCP selection before _connect, so a registry error fails fast.
     mcp_servers = load_mcp_servers(
         mcp,
@@ -803,7 +808,6 @@ def codex(
             persist = raw_persist,
             persist_default = None,
         )
-    alias = ctx.meta.get(_ALIAS_META)
     if alias and as_subagent:
         _fail("--as-subagent is not supported for agent aliases.")
     if alias and skills:
@@ -811,12 +815,8 @@ def codex(
             "--skill and --skill-set are not supported for codex aliases: the alias sets "
             "its own CODEX_HOME; use `agent-switch codex`."
         )
-    install_hint = _npm_install_hint("@openai/codex")
-    executable = None
     if alias and target is None:
         _check_alias(alias)
-    else:
-        executable = _require_agent_for_launch("codex", install_hint, launch)
     should_copy_skills = bool(skills and _wsl_windows_executable(["codex"]))
     if should_copy_skills:
         typer.echo(

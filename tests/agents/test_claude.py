@@ -282,9 +282,6 @@ def test_no_launch_skips_agent_resolution(agent, monkeypatch):
     set_start_attr(monkeypatch, "_which_with_install_dirs",
         lambda _: pytest.fail("--no-launch must not resolve an agent"),
     )
-    set_start_attr(monkeypatch, "_install_agent",
-        lambda *args: pytest.fail("--no-launch must not install an agent"),
-    )
 
     def stop_at_connect(*args, **kwargs):
         raise RuntimeError

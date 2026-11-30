@@ -2,19 +2,20 @@
 # Copyright 2026-present the Unsloth AI Inc. team. All rights reserved. See LICENSE
 # Ported from unsloth_cli/tests/test_start.py (unsloth commit 8e11ba15e); see NOTICE.md.
 
-"""Install prompts, npm resolution and PATH-augmented version probes."""
+"""Manual install hints, executable resolution and PATH-augmented version probes."""
 
+import io
 import os
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-import typer
+from typer.testing import CliRunner
 
+from agent_switch import providers, start
 from agent_switch.core import (
     install as core_install,
 )
@@ -22,107 +23,52 @@ from tests.cli_support import _path_aware_which, _simulate_windows
 from tests.start_split import set_start_attr
 
 
-def test_install_agent_prompts_then_installs(monkeypatch):
-    # TTY + yes: run the documented install command, then re-resolve the now-present binary.
-    monkeypatch.setattr(os, "name", "posix")
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    set_start_attr(monkeypatch, "_npm_executable", lambda: "/usr/local/bin/npm")
-    ran = []
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda command, *a, **k: ran.append(command) or SimpleNamespace(returncode = 0),
-    )
-    # _install_agent only re-resolves after installing (the pre-install check is the
-    # caller's job), so `which` reports the now-present binary.
-    monkeypatch.setattr(shutil, "which", lambda _: "/usr/local/bin/codex")
-    executable = core_install._install_agent("codex", "npm install -g @openai/codex")
-    assert executable == "/usr/local/bin/codex"
-    assert ran == [["/usr/local/bin/npm", "install", "-g", "@openai/codex"]]
+@pytest.mark.parametrize(("agent", "installer"), [
+    ("claude", "https://claude.ai/install."),
+    ("codex", "@openai/codex"),
+    ("opencode", "opencode-ai"),
+    ("pi", "@earendil-works/pi-coding-agent"),
+    ("omp", "@oh-my-pi/pi-coding-agent"),
+    ("dsh", "@deepseek-ai/dsh"),
+    ("dsh-tui", "@deepseek-harness-tui/dsh-tui"),
+    ("dst", "@deepseek-harness-tui/dsh-tui"),
+    ("qwen", "@qwen-code/qwen-code"),
+])
+@pytest.mark.parametrize("server_args", [(), ("--url", "http://127.0.0.1:1")])
+def test_missing_agent_prints_only_manual_install_hint(monkeypatch, capsys, agent, installer, server_args):
+    stdin = io.StringIO("y\n")
+    monkeypatch.setattr(stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
+    set_start_attr(monkeypatch, "_get_has_terminal", lambda: True)
+    monkeypatch.setattr(providers, "detect", lambda *a, **k: pytest.fail("must not probe a server"))
+    set_start_attr(monkeypatch, "_connect", lambda *a, **k: pytest.fail("must not connect"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("must not run an installer"))
+
+    flags = ["--yolo"] if os.name == "nt" and agent in ("dsh-tui", "dst") else []
+    with pytest.raises(SystemExit) as exit_status:
+        start.start_app([agent, *server_args, *flags], prog_name = "agent-switch")
+
+    assert exit_status.value.code == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    [message] = output.err.splitlines()
+    executable = "dsh-tui" if agent == "dst" else agent
+    assert message.startswith(f"`{executable}` not found on PATH. Install it with: ")
+    assert installer in message
 
 
-def test_install_agent_uses_powershell_on_windows(monkeypatch):
-    monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    ran = []
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda command, *a, **k: ran.append(command) or SimpleNamespace(returncode = 0),
-    )
-    monkeypatch.setattr(shutil, "which", lambda _: r"C:\Users\samle\bin\hermes.exe")
+@pytest.mark.parametrize("agent", ["dsh-tui", "dst"])
+def test_missing_tui_prints_hint_even_without_terminal(monkeypatch, agent):
+    monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
+    set_start_attr(monkeypatch, "_get_has_terminal", lambda: False)
+    flags = ["--yolo"] if os.name == "nt" else []
 
-    install_hint = "& ([scriptblock]::Create((irm https://x/install.ps1))) -SkipSetup"
-    executable = core_install._install_agent("hermes", install_hint)
+    result = CliRunner().invoke(start.start_app, [agent, "--provider", "vllm", *flags])
 
-    assert executable == r"C:\Users\samle\bin\hermes.exe"
-    # -ExecutionPolicy Bypass (process-scoped) lets npm's npm.ps1 wrapper and irm|iex
-    # scripts run even when the machine policy is the Windows default Restricted.
-    assert ran == [
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", install_hint]
-    ]
-
-
-def test_install_agent_windows_failure_hints_execution_policy(monkeypatch, capsys):
-    # A failed install on Windows points the user at the per-user execution-policy fix:
-    # our subprocess bypasses the policy, but their own shell may still block npm.ps1
-    # (PSSecurityException) when they run the install by hand.
-    _simulate_windows(monkeypatch)
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    set_start_attr(monkeypatch, "_npm_executable", lambda: r"C:\Users\me\AppData\Roaming\npm\npm.cmd"
-    )
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **k: SimpleNamespace(returncode = 1),
-    )
-    monkeypatch.setattr(shutil, "which", lambda _: None)
-
-    with pytest.raises(typer.Exit):
-        core_install._install_agent("codex", "npm install -g @openai/codex")
-
-    err = capsys.readouterr().err
-    assert "Install command failed" in err
-    assert "Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned" in err
-
-
-def test_install_command_uses_resolved_npm_cmd_on_windows(monkeypatch):
-    _simulate_windows(monkeypatch)
-    set_start_attr(monkeypatch, "_npm_executable", lambda: r"C:\Program Files\nodejs\npm.cmd")
-
-    command, env = core_install._install_command(core_install._npm_install_hint("@openai/codex"))
-
-    assert command == [
-        "powershell",
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        "& 'C:\\Program Files\\nodejs\\npm.cmd' install -g '@openai/codex'",
-    ]
-    assert env is not None
-
-
-def test_install_agent_posix_failure_omits_execution_policy_hint(monkeypatch, capsys):
-    # The execution-policy hint is Windows-only; a POSIX install failure must not mention it.
-    monkeypatch.setattr(os, "name", "posix")
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **k: SimpleNamespace(returncode = 1),
-    )
-
-    with pytest.raises(typer.Exit):
-        core_install._install_agent("codex", "npm install -g @openai/codex")
-
-    err = capsys.readouterr().err
-    assert "Install command failed" in err
-    assert "Set-ExecutionPolicy" not in err
+    assert result.exit_code == 1, result.output
+    assert "`dsh-tui` not found on PATH" in result.output
+    assert "@deepseek-harness-tui/dsh-tui" in result.output
 
 
 def test_npm_install_hint_uses_user_prefix_on_posix(monkeypatch, tmp_path):
@@ -141,30 +87,6 @@ def test_npm_install_hint_uses_user_prefix_on_posix(monkeypatch, tmp_path):
     ]
 
 
-@pytest.mark.skipif(os.name == "nt", reason = "WSL scenario")
-def test_npm_executable_skips_wsl_shim_and_finds_native_npm(monkeypatch):
-    # WSL inherits the Windows PATH, so a shim can precede a usable native npm.
-    native = "/usr/bin/npm"
-    shim = "/mnt/c/Program Files/nodejs/npm"
-    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
-    monkeypatch.setenv("PATH", "/mnt/c/Program Files/nodejs:/usr/bin")
-
-    found = {"/mnt/c/Program Files/nodejs": shim, "/usr/bin": native}
-
-    def fake_which(name, path = None):
-        if os.path.isabs(name):
-            return name
-        # No path given means search all of PATH, so the shim wins as it does in WSL.
-        for entry in (path or os.environ["PATH"]).split(os.pathsep):
-            if entry in found:
-                return found[entry]
-        return None
-
-    monkeypatch.setattr(shutil, "which", fake_which)
-
-    assert core_install._npm_executable() == native
-
-
 @pytest.mark.skipif(os.name == "nt", reason = "POSIX hint form")
 def test_npm_install_hint_without_resolvable_home(monkeypatch):
     # A bare container UID has no home; the hint must still build.
@@ -174,119 +96,6 @@ def test_npm_install_hint_without_resolvable_home(monkeypatch):
     monkeypatch.setattr(Path, "home", staticmethod(no_home))
 
     assert core_install._npm_install_hint("@openai/codex") == "npm install -g @openai/codex"
-
-
-def test_install_agent_missing_npm_names_node_requirement(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    set_start_attr(monkeypatch, "_npm_executable", lambda: None)
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *a, **k: pytest.fail("should not run an installer without npm"),
-    )
-
-    with pytest.raises(typer.Exit):
-        core_install._install_agent("codex", "npm install -g @openai/codex")
-
-    err = capsys.readouterr().err
-    assert "npm is required" in err
-    assert "no native system npm was found" in err
-    assert "Install Node.js with npm" in err
-
-
-def test_install_agent_reports_os_error_without_traceback(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    set_start_attr(monkeypatch, "_npm_executable", lambda: "/broken/npm")
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *args, **kwargs: (_ for _ in ()).throw(PermissionError("permission denied")),
-    )
-
-    with pytest.raises(typer.Exit):
-        core_install._install_agent("codex", "npm install -g @openai/codex")
-
-    err = capsys.readouterr().err
-    assert "Could not run the install command: permission denied" in err
-    assert "Run it yourself, then re-run" in err
-
-
-@pytest.mark.skipif(os.name == "nt", reason = "POSIX install command")
-def test_install_agent_runs_npm_with_its_node_on_path(monkeypatch, tmp_path):
-    monkeypatch.setattr(os, "name", "posix")
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: True)
-    npm = tmp_path / "node" / "bin" / "npm"
-    set_start_attr(monkeypatch, "_npm_executable", lambda: str(npm))
-    monkeypatch.setattr(shutil, "which", lambda _: "/usr/local/bin/codex")
-    captured = {}
-
-    def run(command, **kwargs):
-        captured["command"] = command
-        captured["env"] = kwargs["env"]
-        return SimpleNamespace(returncode = 0)
-
-    monkeypatch.setattr(subprocess, "run", run)
-    hint = core_install._npm_install_hint("@openai/codex")
-
-    assert core_install._install_agent("codex", hint) == "/usr/local/bin/codex"
-    assert captured["command"] == [
-        str(npm),
-        "install",
-        "-g",
-        "--prefix",
-        str(tmp_path / ".local"),
-        "@openai/codex",
-    ]
-    assert captured["env"]["PATH"].split(os.pathsep)[0] == str(npm.parent)
-
-
-def test_install_agent_warns_remote_installer_is_unverified_third_party(monkeypatch, capsys):
-    # Before the confirm, a remote installer must name the URL it fetches so the
-    # user consents to a specific source rather than blindly accepting.
-    monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)  # decline: nothing runs
-    hint = "& ([scriptblock]::Create((irm https://hermes-agent.nousresearch.com/install.ps1))) -SkipSetup"
-    assert core_install._install_agent("hermes", hint) is None
-    err = capsys.readouterr().err
-    assert "Security warning" in err
-    assert "unverified third-party script" in err
-    assert "https://hermes-agent.nousresearch.com/install.ps1" in err
-    assert "agent-switch does not pin or verify the downloaded content" in err
-    assert "Continue only if you trust this source" in err
-
-
-def test_install_agent_reports_immutable_remote_installer_pin(monkeypatch, capsys):
-    monkeypatch.setattr(os, "name", "posix")
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
-    commit = "f1af945f6c576eccb126fa955edc9be258b33020"
-    hint = (
-        f"curl -fsSL https://raw.githubusercontent.com/example/agent/{commit}/scripts/install.sh"
-        f" | bash -s -- --commit {commit}"
-    )
-    assert core_install._install_agent("agent", hint) is None
-    err = capsys.readouterr().err
-    assert commit in err
-    assert "immutable upstream commit" in err
-    assert "does not independently verify or sandbox it" in err
-    assert "does not pin or verify" not in err
-
-
-def test_install_agent_warns_for_package_installer(monkeypatch, capsys):
-    # An npm-style installer has no URL to fetch, but still runs with the user's
-    # privileges, so the warning names the command instead.
-    monkeypatch.setattr(os, "name", "posix")
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
-    assert core_install._install_agent("codex", "npm install -g @openai/codex") is None
-    err = capsys.readouterr().err
-    assert "npm install -g @openai/codex" in err
-    assert "with your privileges" in err
 
 
 def test_augment_path_adds_existing_local_bin(monkeypatch, tmp_path):
@@ -389,26 +198,6 @@ def test_which_with_install_dirs_keeps_defpath_when_path_unset(monkeypatch, tmp_
     monkeypatch.setattr(shutil, "which", _path_aware_which({"claude": Path(sysdir)}))
     assert core_install._which_with_install_dirs("claude") == os.path.join(sysdir, "claude")
     assert "PATH" not in os.environ
-
-
-def test_install_agent_declined_returns_none(monkeypatch):
-    # TTY + no: never runs anything; caller falls back to the print-hint failure.
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: True))
-    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
-    monkeypatch.setattr(shutil, "which", lambda _: None)
-    monkeypatch.setattr(
-        subprocess, "run", lambda *a, **k: pytest.fail("should not install when declined")
-    )
-    assert core_install._install_agent("codex", "npm install -g @openai/codex") is None
-
-
-def test_install_agent_non_interactive_returns_none(monkeypatch):
-    # No TTY (piped stdin): cannot prompt, so don't install; return None silently.
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty = lambda: False))
-    monkeypatch.setattr(
-        subprocess, "run", lambda *a, **k: pytest.fail("should not install without a TTY")
-    )
-    assert core_install._install_agent("codex", "npm install -g @openai/codex") is None
 
 
 def test_prefer_cmd_sibling_is_none_safe_and_posix_noop(monkeypatch, tmp_path):

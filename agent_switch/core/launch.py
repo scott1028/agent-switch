@@ -21,7 +21,7 @@ from agent_switch.core import proxy
 from agent_switch.core.install import (
     _augment_path_with_install_dirs,
     _prefer_windows_cmd_sibling,
-    _resolve_or_install_agent,
+    _resolve_agent,
 )
 from agent_switch.core.mcp import _auto_mcp_name, _parse_name_value
 from agent_switch.core.options import (
@@ -143,9 +143,9 @@ def _launch(
     install_hint: str,
     unset_env: tuple = (),
 ) -> int:
-    # Resolve well-known install dirs (~/.local/bin) first, so an already-installed agent not yet on PATH is found instead of prompting a needless reinstall.
+    # Resolve well-known install dirs (~/.local/bin) first, so an already-installed agent not yet on PATH is found.
     _augment_path_with_install_dirs()
-    executable = _resolve_or_install_agent(command[0], install_hint, shutil.which)
+    executable = _resolve_agent(command[0], install_hint, shutil.which)
     env, wsl_env_bridge = _wsl_shim_env(command, env, unset_env)
     child_env = dict(os.environ)
     if wsl_env_bridge:
@@ -377,6 +377,7 @@ def _connect(
     server_options: ServerOptions = ServerOptions(),
     target: Target,
     needs: tuple = (),
+    proxy_models: Optional[list[dict]] = None,
 ) -> tuple:
     global _active_target
     _active_target = target
@@ -402,6 +403,11 @@ def _connect(
             base, token = proxy.start_proxy(routes, (target.upstreams[0], keys[0]))
         except ProviderError as exc:
             _fail(str(exc))
+        if proxy_models is not None:
+            proxy_models.extend(
+                {"id": public_id, "context_length": window}
+                for public_id, (_target, _model_id, _key, window) in routes.items()
+            )
         for upstream in target.upstreams:
             if upstream.is_given_key:
                 _remember_key(cache, upstream.base, upstream.api_key)

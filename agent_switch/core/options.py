@@ -527,6 +527,7 @@ _YOLO_COMMAND_FLAGS = {
     "pi": ["--approve"],
     # omp's --yolo forces yolo approval (src/cli/args.ts:401).
     "omp": ["--yolo"],
+    "qwen": ["--approval-mode", "yolo"],
 }
 
 
@@ -540,10 +541,23 @@ _AGENT_FLAG_ALIASES = {
     "codex": {"--yolo": "--dangerously-bypass-approvals-and-sandbox", "-p": "--profile"},
     "pi": {"-a": "--approve"},
     "omp": {"--auto-approve": "--yolo"},
+    "qwen": {
+        "-m": "--model",
+        "-y": "--yolo",
+        "--no-yolo": "--yolo",
+        "--approvalMode": "--approval-mode",
+        "--authType": "--auth-type",
+        "--openaiApiKey": "--openai-api-key",
+        "--openaiBaseUrl": "--openai-base-url",
+        "--mcpConfig": "--mcp-config",
+        "--allowedMcpServerNames": "--allowed-mcp-server-names",
+    },
 }
 
 
-def _drop_overridden_args(agent: str, agent_args: list, sent: list) -> list:
+def _drop_overridden_args(
+    agent: str, agent_args: list, sent: list, *, redact_values: tuple = (), array_flags: tuple = (),
+) -> list:
     """Drop agent args that repeat a flag agent-switch already sends; agent-switch's own wins."""
     names = {flag for flag in sent if flag.startswith("-")}
     # A sent flag followed by a non-flag token takes a value, so a repeat's detached value goes too.
@@ -566,9 +580,16 @@ def _drop_overridden_args(agent: str, agent_args: list, sent: list) -> list:
             kept.append(arg)
             index += 1
             continue
-        dropped = agent_args[index : index + (2 if not equals and name in takes_value else 1)]
+        end = index + 1
+        if name in array_flags:
+            while end < len(agent_args) and not agent_args[end].startswith("-"):
+                end += 1
+        elif not equals and name in takes_value:
+            end += 1
+        dropped = agent_args[index:end]
+        dropped_text = name if name in redact_values else " ".join(dropped)
         typer.echo(
-            f"agent-switch: dropped {' '.join(dropped)}; agent-switch's {name} applies.",
+            f"agent-switch: dropped {dropped_text}; agent-switch's {name} applies.",
             err = True,
         )
         index += len(dropped)

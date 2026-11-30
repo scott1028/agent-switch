@@ -10,6 +10,7 @@ from agent_switch.agents import dsh as _dsh
 from agent_switch.agents import omp as _omp
 from agent_switch.agents import opencode as _opencode
 from agent_switch.agents import pi as _pi
+from agent_switch.agents import qwen as _qwen
 from agent_switch.core import install as _install
 from agent_switch.core import launch as _launch
 from agent_switch.core import options as _options
@@ -32,6 +33,7 @@ _SPLIT_MODULES = (
     _pi,
     _omp,
     _dsh,
+    _qwen,
 )
 
 

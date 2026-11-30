@@ -4,6 +4,10 @@
 
 ## Installation details
 
+The agent executable is required for a launch. agent-switch searches PATH and common install
+directories. If the executable is missing, it exits with the agent's manual install command.
+You can generate a `--no-launch` recipe before installing the agent.
+
 From the repository root, pick one:
 
 ```sh
@@ -73,6 +77,7 @@ agent-switch codex --url http://127.0.0.1:11434      # Ollama; provider detected
 agent-switch opencode --provider lmstudio -m qwen/qwen3-8b --context-length 32768
 agent-switch pi --url http://127.0.0.1:8000/v1 --no-launch   # print the env and command instead
 agent-switch omp --url http://127.0.0.1:8080         # OMP (oh-my-pi) on a session agent dir
+agent-switch qwen --url http://127.0.0.1:8080        # Qwen Code with Chat Completions
 agent-switch claude --url http://127.0.0.1:8080 --as-subagent  # Claude's model with a local subagent
 agent-switch dsh --url http://127.0.0.1:8080         # DeepSeek Harness, web UI
 agent-switch dsh -- --profile headless "fix the failing test"   # one task, print the result, exit
@@ -92,6 +97,44 @@ agent-switch opencode --url a:http://127.0.0.1:8080 --url b:http://127.0.0.1:114
   that server can leave it out.
 - `AGENT_SWITCH_HOME` moves `~/.agent-switch`, which also holds the `--persist` and `--no-launch`
   session folders.
+
+### Qwen Code
+
+Run `agent-switch qwen` to use your usual Qwen Code settings and login. This integration was
+tested with `qwen --version` reporting `0.29.1`. If Qwen Code is missing, use the official
+`@qwen-code/qwen-code` npm package. [Qwen Code quickstart](https://github.com/QwenLM/qwen-code/blob/v0.29.1/docs/users/quickstart.md).
+
+```sh
+agent-switch qwen --url http://127.0.0.1:8080 --persist
+agent-switch qwen --url http://127.0.0.1:8080 --persist -- --continue
+agent-switch qwen --url http://127.0.0.1:8080 --persist -- --resume <session-id>
+```
+
+With a model server, Qwen Code sends Chat Completions requests. When you connect several servers,
+pick a `NAME:ID` in Qwen's `/model` menu to choose which server handles the next request.
+
+```text
+Qwen ──sends ID─────────────────────────────────► one server
+Qwen ──sends NAME:ID──► session proxy ──sends ID─► matching server
+```
+
+The private `QWEN_HOME` stores the route, key and headers. Qwen uses `agent-switch/ID` or
+`agent-switch/NAME:ID` internally so a project model with the same bare ID keeps its own entry.
+The proxy adds each server's own key and headers as it forwards the request.
+[Qwen model provider settings](https://github.com/QwenLM/qwen-code/blob/v0.29.1/docs/users/configuration/model-providers.md).
+
+- For session history, `--persist` shares `QWEN_RUNTIME_DIR` at
+  `~/.agent-switch/agents/qwen-runtime`. Run `--continue` or `--resume <session-id>` from the same
+  project with the desired servers. Without `--persist`, a launched session's history is removed
+  when the agent exits.
+- Each `--no-launch` call saves a separate private recipe under
+  `~/.agent-switch/agents/qwen-recipes`. The output gives you paths and a command with the key
+  and headers kept in files. Delete a recipe's directory when you are done with it.
+  `--no-launch` supports a single server.
+- `--yolo` adds Qwen's `--approval-mode yolo`. Args after `--` go to Qwen. The agent-switch model,
+  authentication, MCP and approval flags take precedence when they control that setting.
+  A routed session loads settings even if you pass Qwen's `--bare` or set `QWEN_CODE_SIMPLE`.
+  Use plain `agent-switch qwen` for model servers and `qwen-<alias>` for native launch.
 
 ### DeepSeek Harness
 
@@ -190,8 +233,8 @@ If dsh or dsh-tui stops at start with "No usable native binding found", see
 ### OMP (oh-my-pi)
 
 `agent-switch omp` starts OMP, the `omp` command of `@oh-my-pi/pi-coding-agent`. When `omp` is
-missing, agent-switch offers to run `bun install -g @oh-my-pi/pi-coding-agent`. It also finds `omp`
-in `$BUN_INSTALL/bin` (`~/.bun/bin` when `BUN_INSTALL` is unset or empty) when that folder is not on
+missing, agent-switch exits with the manual command `bun install -g @oh-my-pi/pi-coding-agent`.
+It also finds `omp` in `$BUN_INSTALL/bin` (`~/.bun/bin` when `BUN_INSTALL` is unset or empty) when that folder is not on
 your PATH.
 
 With `--url` or `--provider`, omp runs on a session agent dir:
@@ -363,9 +406,9 @@ agent-switch opencode --url a:http://127.0.0.1:8080 --url b:http://127.0.0.1:114
   `SERVER:` is refused and `AGENT_SWITCH_API_KEY` is ignored, so one server's key never reaches
   another.
 
-Known limits: sampling and reasoning flags are translated for the first server's type only; the
-`model` field in a response is the upstream server's own id; and a Windows agent reaching the proxy
-from WSL is untested.
+Qwen translates sampling and reasoning flags for each server. Other agents use the first server's
+provider type for these flags. The `model` field in a response is the upstream server's own id.
+A Windows agent reaching the proxy from WSL is untested.
 
 ### Agent arguments
 
@@ -381,16 +424,21 @@ Put agent arguments after `--`; they reach the agent unchanged, for example
 
 ### Session history
 
-Every agent reads and writes your own session history in each mode: native, native with
-`--skill` or MCP flags, `--as-subagent`, `--url`, and `--url --persist`. A session you start
-natively can be resumed through agent-switch, and the other way round. The exceptions: a Windows
-codex, pi or dsh run from WSL keeps its own history; dsh and dsh-tui don't follow a session store
-your own dsh patch layers move or re-encode (see [DeepSeek Harness](#deepseek-harness)); codex
-with `--no-persist` shares nothing; and codex lists sessions by model provider (see below).
+Agent-switch can share your agent's history in native mode, including with `--skill` or MCP
+flags, and in `--as-subagent`, `--url` and `--url --persist` sessions. You can resume a native
+session through agent-switch, or resume an agent-switch session natively.
+
+- Windows codex, pi and dsh launched from WSL use their Windows history.
+- dsh and dsh-tui follow the session store rules described in
+  [DeepSeek Harness](#deepseek-harness), including the limits on patch layers that move or
+  re-encode the store.
+- Codex lists sessions by model provider. With `--no-persist` it uses an isolated store.
+- Routed Qwen uses a separate history. [Qwen Code](#qwen-code).
 
 | Agent | Your history | How a session reaches it |
 |---|---|---|
 | claude | `~/.claude/projects` | agent-switch changes only the config |
+| qwen | your Qwen storage in native mode | Routed sessions use their own `QWEN_RUNTIME_DIR`. |
 | opencode | `~/.local/share/opencode` | agent-switch changes only the config |
 | omp | your omp agent dir, or `$XDG_DATA_HOME/omp` and `$XDG_STATE_HOME/omp` | links, see [OMP](#omp-oh-my-pi) |
 | pi | `sessions` in your pi agent dir | a link, see below |
@@ -400,7 +448,7 @@ with `--no-persist` shares nothing; and codex lists sessions by model provider (
 
 - `--persist` keeps the agent-switch session folder between runs: settings and other state changed
   inside the session, and dsh-tui's installed profile. It is on by default for codex and dsh-tui;
-  the other agents resume without it.
+  Qwen needs it to resume a routed session. Other agents resume without it.
 - codex with `--url` or `--provider` keeps `CODEX_HOME` in a session folder that stays between
   runs, so its `agent_switch` profile, and a `/model` pick made there, never touch your
   `config.toml`. codex records each new thread's file path through `CODEX_HOME` and keeps that
@@ -543,8 +591,8 @@ agent-switch claude-personal --no-global-project-plans
   server that is already running. `--no-model-load` makes it a pure client that never loads,
   reloads or unloads anything; the model must already be loaded.
 - `--compact-at 0.85` starts the agent's auto-compaction when 85% of the window is used, scaled per
-  agent (Claude Code, Codex, OpenCode, Pi, OMP and DeepSeek Harness). The range is 0.5–0.95; unset
-  keeps each agent's own behavior.
+  agent (Claude Code, Codex, OpenCode, Pi, OMP, DeepSeek Harness and Qwen Code). The range is
+  0.5–0.95. Leave it unset to use the agent's default.
   - Claude Code applies the fraction to its own effective window (the window minus its output
     reserve), so it can only start compaction earlier than its built-in trigger, never later.
     agent-switch warns about this whenever you pass `--compact-at` to Claude Code.
@@ -553,6 +601,8 @@ agent-switch claude-personal --no-global-project-plans
     ignores it, and agent-switch warns before starting it.
   - OMP gets it as `compaction.thresholdPercent` (85 for 0.85), which omp applies to each model's
     own window.
+  - Qwen gets it as `context.autoCompactThreshold` on each model's window. Qwen can compact
+    earlier on small windows. Qwen rejects `--compact-keep` and `--as-subagent`.
 - `--compact-keep 0.3` keeps the most recent 30% of the window beside the summary when OpenCode,
   Pi or OMP compacts. Unset keeps 20%, so a 250,000-token window keeps 50,000 tokens and a
   1,000,000-token window keeps 200,000. The range is 0–0.4. `0` leaves the agent's own default
@@ -601,7 +651,8 @@ agent-switch claude-personal --no-global-project-plans
   are set in the agent's own requests, not on the server. Unset keeps the model's recommended
   sampling; a value the agent cannot send is ignored with a warning.
 - `--max-tokens` caps one reply. The default is a quarter of the context window, up to 32,000, and
-  it is capped at half the window so the conversation keeps room.
+  it is capped at half the window so the conversation keeps room. Qwen can lower the request's
+  cap further when the prompt uses more of the window.
 
 ## Native launch
 
@@ -631,13 +682,14 @@ receives them its own way, and agent-switch writes only into its own session fol
 | Claude Code | `--mcp-config=<session>/mcp.json` (the `=` form, no `--strict-mcp-config`) |
 | Codex | `-c mcp_servers.<name>=<inline table>` per server; a stdio `env` rides a private 0700 wrapper script, an http header value a uniquely named `AGENT_SWITCH_MCP_HDR_<n>` process env var, so no secret reaches argv |
 | OpenCode | `OPENCODE_CONFIG=<session>/opencode.json` holding only `$schema` and `mcp` |
+| Qwen Code | `--mcp-config <session>/mcp.json` adds the mounted servers to Qwen's own list. |
 | Pi | `--mcp-config <session>/mcp.json`; pi itself has no such flag and rejects it, so this needs an extension that registers it, such as `pi-mcp-adapter` |
 | dsh, dsh-tui, dst | `--patch <session>/agent-switch.patch.yml` with only the MCP `insert` row; without MCP flags, no patch at all |
 | OMP | an overlay agent dir, `PI_CODING_AGENT_DIR=<session>/agent`, that links every entry of your omp agent dir, except that `mcp.json` is a merged copy: your servers plus the mounted ones, which reach omp as in `--url` mode: stdio servers through wrappers, header values in env vars (see [OMP](#omp-oh-my-pi)). A mounted server wins a shared name over your user-level servers and is taken out of your `disabledServers`; a same-name server in project `.omp/mcp.json` still wins. `/mcp add`, `remove` or `disable` inside that session changes only the session copy. |
 
 Native launch always uses a temporary session folder. `--no-launch` uses a fixed
 `~/.agent-switch/agents/<agent>-native` folder and prints the env and command instead of starting
-the agent.
+the agent. Qwen uses a separate recipe directory for each command that needs configuration.
 
 OMP uses its overlay only with `--skill`, `--skill-set` or MCP flags. Without them, omp starts with
 your environment unchanged, plus `--yolo` if you pass it. The overlay moves omp's agent dir, so a
@@ -672,8 +724,8 @@ agent-switch codex-personal --mcp-stdio 'blender:"uv run --directory ~/blender-m
 ```
 
 - Name lookup: the exact subcommands (`claude`, `codex`, `opencode`, `pi`, `omp`, `dsh`, `dsh-tui`,
-  `dst`) always win. Otherwise `dsh-tui-<x>` is dsh-tui, `dsh-<x>` is dsh, and `claude-<x>`,
-  `codex-<x>`, `opencode-<x>`, `pi-<x>` and `omp-<x>` are that agent. Anything else is "No such
+  `dst`, `qwen`) always win. Otherwise `dsh-tui-<x>` is dsh-tui, `dsh-<x>` is dsh, and `claude-<x>`,
+  `codex-<x>`, `opencode-<x>`, `pi-<x>`, `omp-<x>` and `qwen-<x>` are that agent. Anything else is "No such
   command".
 - The alias replaces only the program name. agent-switch runs
   `bash -ic '<name> "$@"' agent-switch <agent args>`, so the function must pass `"$@"` on to the
@@ -688,7 +740,7 @@ agent-switch codex-personal --mcp-stdio 'blender:"uv run --directory ~/blender-m
   `codex` on the alias's `~/.<alias>` history (see [Session history](#session-history)). With
   `--url`/`--provider`, these are refused: `pi-*` (PI_CODING_AGENT_DIR),
   `dsh-*`/`dsh-tui-*` (DSH_HOME/HOME) and `omp-*` (an `omp --profile <name> --alias` alias selects
-  a profile, and a profile ignores PI_CODING_AGENT_DIR).
+  a profile, and a profile ignores PI_CODING_AGENT_DIR), and `qwen-*` (natively only).
 - `--as-subagent` is refused for aliases.
 - `agent-switch --install-completion` (bash only) adds one line to `~/.bashrc` that regenerates the
   completion with this agent-switch's path in every new interactive shell, so upgrades need no
@@ -771,6 +823,8 @@ agent-switch codex  --mcp-stdio 'ctx7:npx -y @upstash/context7-mcp' --mcp-env 'c
 
 - With `--url`/`--provider`, the mounted servers replace the agent's own MCP servers for the
   session. (Native launch adds them instead; see [Native launch](#native-launch).)
+- Qwen gets HTTP and stdio mounts in a private `--mcp-config` JSON file. Its allowlist contains
+  only the mounted server names. Without mounts the allowlist is empty.
 - Claude Code gets `--strict-mcp-config --mcp-config=<session file>`. Codex, OpenCode, Pi, OMP and
   dsh get them through their isolated session config; OpenCode also copies the servers from your
   global config that are not mounted, with `enabled: false` (OpenCode 2's `mcp.servers` with
@@ -798,8 +852,8 @@ agent-switch codex  --mcp-stdio 'ctx7:npx -y @upstash/context7-mcp' --mcp-env 'c
 `--provider`.
 
 - `PATH` is a folder containing `SKILL.md`. `SKILL.md` should start with YAML frontmatter that has
-  a `description`; Codex, Pi, OMP, and dsh skip a skill without one. Relative paths use the current
-  directory; `~` expands to your home directory. The skill name comes from `NAME:`, then the file's
+  a `description`. Codex, Pi, OMP, dsh and Qwen skip a skill without one. Relative paths use the
+  current directory. `~` expands to your home directory. The skill name comes from `NAME:`, then the file's
   frontmatter `name`, then the folder name. Names must use lowercase letters, digits, and single
   hyphens, up to 64 characters. When injected skills share a name, the later one wins and replaces
   the earlier one whole: first the `--skill-set` values in flag order, then the `--skill` values
@@ -852,7 +906,8 @@ agent-switch codex  --mcp-stdio 'ctx7:npx -y @upstash/context7-mcp' --mcp-env 'c
   frontmatter stays linked.
 - When a Windows agent runs from WSL, injected skill files are copied because the Windows process
   cannot use the WSL links. `--persist` and `--no-launch` reuse their session folder; a later run
-  removes the earlier injected files when you omit `--skill` and `--skill-set`.
+  removes the earlier injected files when you omit `--skill` and `--skill-set`. Qwen uses
+  an independent settings directory per invocation.
 - agent-switch does not install skills into your persistent agent skill list or edit the source
   folder. Codex, Pi and OMP native overlays link some of your real config files, so changes those
   agents save through those links can still reach your normal config.
@@ -871,6 +926,7 @@ agent-switch claude --skill https://github.com/user/repo/tree/main/skills/my-ski
 | OpenCode | `skills.paths` in the session `OPENCODE_CONFIG`. | The injected skill wins over global skills, `~/.claude/skills`, `~/.agents/skills`, and project `.opencode/skills` on OpenCode 2.0.3. OpenCode 1.x was not verified. |
 | Pi | `<agent dir>/skills`. Native mode sets an overlay `PI_CODING_AGENT_DIR` linked to your Pi home. | The injected skill wins over `~/.pi/agent/skills` and `~/.agents/skills`; project `.pi/skills` and `.agents/skills` win, as do a same-name skill from a `skills` entry in user or project `settings.json` and pi's own `--skill`. A `!name` pattern in `settings.json` or `--no-skills` hides the injected skill. From `~/.pi/agent/skills`, only top-level skill folders of the same name are hidden; same-name `*.md` files at its root and nested `SKILL.md` folders still load. With native `--skill`, user `settings.json` paths that start with `../` do not resolve. If a persisted session already has its own unowned `skills` folder, injection stops with an error instead of replacing it. |
 | OMP | `<agent dir>/skills`. Native mode sets an overlay `PI_CODING_AGENT_DIR` linked to your omp agent dir; `--url` mode uses the session agent dir. | The injected skill wins over the other skills in your agent dir's `skills` and over `~/.agents/skills`, Claude Code, Codex and omp plugin skills. Project `.omp/skills` and `skills.customDirectories` win. `--no-skills` hides it, and omp's `--skills` patterns filter it like any skill. |
+| Qwen Code | Routed mode uses `<session>/skills`. Native mode appends it to `skills.directories` for the invocation and keeps your Qwen home. | Project skills win. In native mode your existing personal skills, including configured directories, also keep precedence. |
 | dsh | A `--patch` row sets `skill-filesystem` `customSkillDirs`. | In the `headless` profile, the injected skill wins over `$DSH_HOME/skills` and `~/.agents/skills`; project `.dsh/skills` and `.agents/skills` win. In the `web` profile, a same-name skill the agent preset finds (project, `$DSH_HOME/skills`, `~/.agents/skills`) wins. The session row replaces an explicit `skill-filesystem` config in your profile. |
 | dsh-tui / dst | `preset-patch` rows add the session folder to the `standard`, `ptc`, and `liangshen` presets. The profile must export `./preset-patch`; the gate checks its runtime target, while its error asks for dsh-tui 0.17 or newer. The presets also need dsh 0.1.7 or newer. | Same order as dsh. `cordis`, `minimal`, and other unsupported profile presets do not receive injected skills; agent-switch warns when it knows the selected preset. |
 

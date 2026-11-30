@@ -19,11 +19,10 @@ from agent_switch import providers
 from agent_switch._coding_agents import get_is_deepseek_harness_tui_executable
 from agent_switch.core.install import (
     _get_augmented_path,
-    _install_agent,
     _npm_install_hint,
     _prefer_windows_cmd_sibling,
     _require_agent_for_launch,
-    _resolve_or_install_agent,
+    _resolve_agent,
     _which_with_install_dirs,
 )
 from agent_switch.core.launch import (
@@ -584,9 +583,6 @@ def _which_dsh_tui() -> Optional[str]:
 
 def _resolve_dsh_tui(install_hint: str) -> str:
     executable = _which_dsh_tui()
-    if executable is None:
-        _install_agent(_DSH_TUI_AGENT, install_hint)
-        executable = _which_dsh_tui()
     if executable is not None:
         return executable
     shadow = next(filter(None, map(_which_with_install_dirs, _DSH_TUI_COMMANDS)), None)
@@ -632,6 +628,13 @@ def _check_dsh_tui_start(
         # dsh-tui disables the host compaction row; only a per-preset preset-patch row could set a
         # ratio, and agent-switch writes none.
         _fail(f"--compact-at is not supported for {agent}: its agent presets own compaction.")
+    if launch:
+        launcher = _resolve_dsh_tui(_npm_install_hint(_DSH_TUI_PACKAGE))
+    else:
+        # A recipe may run elsewhere, so name the launcher without requiring or probing it.
+        launcher = next(
+            (name for name in _DSH_TUI_COMMANDS if _which_with_install_dirs(name)), _DSH_TUI_AGENT
+        )
     # dsh-tui's own patch pins danger-full-access with approval never on Windows, whatever
     # DSH_PERMISSION_MODE says, because dsh has no Windows sandbox; there is no safe mode to pick.
     if os.name == "nt" and not yolo:
@@ -652,13 +655,6 @@ def _check_dsh_tui_start(
         )
     else:
         _check_dsh_tui_home(agent, root / _DSH_TUI_AGENT)
-    if launch:
-        launcher = _resolve_dsh_tui(_npm_install_hint(_DSH_TUI_PACKAGE))
-    else:
-        # A recipe may run elsewhere, so name the launcher without requiring or probing it.
-        launcher = next(
-            (name for name in _DSH_TUI_COMMANDS if _which_with_install_dirs(name)), _DSH_TUI_AGENT
-        )
     if _wsl_windows_executable([launcher]):
         # WSL can hand a Windows process a cleared variable only as "", and dsh-tui reads its
         # workspace, resume and preset handoff with ??, where "" still counts as set.
@@ -668,7 +664,7 @@ def _check_dsh_tui_start(
         )
     if not launch:
         return launcher, None
-    harness = _resolve_or_install_agent(
+    harness = _resolve_agent(
         "dsh", _npm_install_hint(_DSH_PACKAGE), _which_with_install_dirs
     )
     if _wsl_windows_executable([harness]):
@@ -1034,6 +1030,7 @@ def dsh(
     raw_persist = persist
     # dsh-tui/dst keep their session home unless --no-persist; dsh stays throwaway unless --persist.
     persist = is_tui if persist is None else persist
+    install_hint = _npm_install_hint(_DSH_TUI_PACKAGE if is_tui else _DSH_PACKAGE)
     if not url and not provider:
         # Native launch: dsh keeps its real DSH_HOME, HOME and profile, so the guards that
         # protect agent-switch's own routing (its --profile and patch placement) do not apply;
@@ -1057,12 +1054,6 @@ def dsh(
             persist = raw_persist,
             persist_default = None,
         )
-        install_hint = _npm_install_hint(_DSH_TUI_PACKAGE if is_tui else _DSH_PACKAGE)
-        if is_tui and launch and not _get_has_terminal():
-            _fail(
-                f"{agent} is a full-screen terminal app and needs an interactive terminal; "
-                "use --no-launch to print the command instead."
-            )
         if not is_tui:
             _reject_as_subagent("dsh", ctx.args)
         if alias:
@@ -1081,6 +1072,11 @@ def dsh(
             )
         else:
             _require_agent_for_launch("dsh", install_hint, launch)
+        if is_tui and launch and not _get_has_terminal():
+            _fail(
+                f"{agent} is a full-screen terminal app and needs an interactive terminal; "
+                "use --no-launch to print the command instead."
+            )
         mcp_servers = load_mcp_servers(
             mcp,
             should_mount_all = mcp_all,
@@ -1150,6 +1146,7 @@ def dsh(
         )
     else:
         _reject_as_subagent("dsh", ctx.args)
+        _require_agent_for_launch("dsh", install_hint, launch)
     # Validate the MCP selection before _connect, so a registry error fails fast.
     # --as-subagent is refused for dsh above, so an MCP flag there fails with it already.
     mcp_servers = load_mcp_servers(
@@ -1164,9 +1161,6 @@ def dsh(
     skills = load_skills(skill, skill_set)
     _check_dsh_mcp_names(mcp_servers)
     target, headers = _resolve_target(url, provider, api_key, header, ctx = ctx, launch = launch)
-    install_hint = _npm_install_hint(_DSH_TUI_PACKAGE if is_tui else _DSH_PACKAGE)
-    if not is_tui:
-        _require_agent_for_launch("dsh", install_hint, launch)
     # dsh sends reasoning only as chat_template_kwargs, which only these servers read.
     carried = (
         _REASONING_FIELDS
