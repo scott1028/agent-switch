@@ -192,16 +192,37 @@ def _write_qwen_route(
             },
         })
     # The private QWEN_HOME moves Qwen's default user skill directory.
-    user_skills = Path(os.environ.get("QWEN_HOME") or "~/.qwen") / "skills"
+    user_home = Path(os.environ.get("QWEN_HOME") or "~/.qwen")
+    user_skills = user_home / "skills"
     user_skills_dir = (
         _agent_config_path(user_skills, command) if user_skills.is_absolute() else str(user_skills)
     )
+    # It hides the user's settings.json too, which holds the user hooks (such as herdr's) and
+    # their off switch; a Windows qwen keeps that file in a home agent-switch does not read.
+    user_settings_path = user_home.expanduser() / "settings.json"
+    user_hooks = {}
+    if not _wsl_windows_executable(command) and user_settings_path.is_file():
+        try:
+            user_settings = _parse_jsonc(user_settings_path.read_text(encoding = "utf-8-sig"))
+        except (ValueError, OSError):
+            typer.echo(
+                f"Warning: couldn't parse {user_settings_path}; your Qwen hooks won't run in "
+                "this session.",
+                err = True,
+            )
+            user_settings = None
+        if isinstance(user_settings, dict):
+            user_hooks = {
+                name: user_settings[name] for name in ("hooks", "disableAllHooks")
+                if name in user_settings
+            }
     # Qwen replaces arrays within a provider, so a project's OpenAI catalog needs its own key.
     _write_private_json(config / "settings.json", {
         "env": {env_key: key},
         "modelProviders": {_PROVIDER_ID: entries},
         "providerProtocol": {_PROVIDER_ID: "openai"},
         "skills": {"directories": [user_skills_dir]},
+        **user_hooks,
     })
 
 
