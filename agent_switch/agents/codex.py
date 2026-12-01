@@ -33,7 +33,12 @@ from agent_switch.core.launch import (
     _run_native,
 )
 from agent_switch.core.mcp import load_mcp_servers
-from agent_switch.core.overlay import link_user_store, remove_native_overlay, write_native_overlay
+from agent_switch.core.overlay import (
+    _link_overlay_entry,
+    link_user_store,
+    remove_native_overlay,
+    write_native_overlay,
+)
 from agent_switch.core.options import (
     LoadOptions,
     ProviderName,
@@ -692,6 +697,42 @@ def write_codex_parent_overlay(
     return overlay
 
 
+# codex keys a hook approval by <file>:<event>:<group>:<handler> under the canonical CODEX_HOME
+# and hashes only the hook itself (references/codex/codex-rs/hooks/src/lib.rs:125-133,
+# hooks/src/engine/discovery.rs:981-993), so a session home that reads the user's files carries
+# the user's approvals under its own keys; codex still checks each hash. -c splits its key on
+# dots (config/src/overrides.rs:22), so the keyed table rides as the value.
+def _get_codex_hook_flags(source_home: Path, home: Path, names: tuple) -> list:
+    try:
+        import tomllib
+    except ImportError:
+        if (source_home / "hooks.json").is_file():
+            typer.echo(
+                "Note: Python 3.10 can't read your codex hook approvals, so codex asks you to "
+                "review your hooks in this session.",
+                err = True,
+            )
+        return []
+    try:
+        config = tomllib.loads((source_home / "config.toml").read_text(encoding = "utf-8"))
+    except (OSError, ValueError):
+        return []
+    hooks = config.get("hooks")
+    states = hooks.get("state") if isinstance(hooks, dict) else None
+    source, target = source_home.resolve(), home.resolve()
+    entries = []
+    for key, state in states.items() if isinstance(states, dict) else ():
+        for name in names:
+            prefix = f"{source / name}:"
+            if key.startswith(prefix) and isinstance(state, dict):
+                fields = ", ".join(
+                    f"{field} = {json.dumps(value)}"
+                    for field, value in state.items() if isinstance(value, (str, bool))
+                )
+                entries.append(f"{json.dumps(f'{target / name}:{key[len(prefix):]}')} = {{ {fields} }}")
+    return ["-c", f"hooks.state={{ {', '.join(entries)} }}"] if entries else []
+
+
 # Injected skills live in $CODEX_HOME/skills, which Codex keeps only as a deprecated user root
 # (references/codex/codex-rs/ext/skills/src/host_roots.rs:96-97).
 def _get_codex_skill_flags(root: Path, skills: Optional[dict]) -> list:
@@ -844,7 +885,10 @@ def codex(
                     should_copy_skills = should_copy_skills, env = env,
                 )
                 env["CODEX_HOME"] = str(home)
-                skill_flags = _get_codex_skill_flags(home / "skills", skills)
+                skill_flags = [
+                    *_get_codex_skill_flags(home / "skills", skills),
+                    *_get_codex_hook_flags(_codex_source_home(), home, ("hooks.json", "config.toml")),
+                ]
             else:
                 # Threads codex wrote into an earlier overlay are moved aside, never removed, and
                 # the history links stay for the threads it recorded through them.
@@ -927,6 +971,9 @@ def codex(
             command = [
                 "codex",
                 *_codex_subagent_flags(bridge_config),
+                *_get_codex_hook_flags(
+                    _codex_source_home(), parent_home, ("hooks.json", "config.toml"),
+                ),
                 *_yolo_command_flags("codex", yolo),
                 *_drop_overridden_args("codex", ctx.args, _yolo_command_flags("codex", yolo)),
             ]
@@ -955,12 +1002,23 @@ def codex(
             base, entry, home, codex_effort, headers, compact_at, mcp_servers, served_models
         )
         write_skills(home / "skills", skills, should_copy = should_copy_skills)
+        # The session config.toml is agent-switch's own, so only the user's hooks.json comes in.
+        source_home = Path.home() / f".{alias}" if alias else _codex_source_home()
+        hook_flags = []
+        if not _wsl_windows_executable(["codex"]) and (source_home / "hooks.json").is_file():
+            _link_overlay_entry(
+                source_home / "hooks.json", home / "hooks.json", should_copy_directory = False,
+            )
+            hook_flags = _get_codex_hook_flags(source_home, home, ("hooks.json",))
+        elif (home / "hooks.json").is_symlink():
+            (home / "hooks.json").unlink()
         command = [
             "codex",
             "--oss",
             "--profile",
             _CODEX_PROFILE,
             *_get_codex_skill_flags(home / "skills", skills),
+            *hook_flags,
             *_yolo_command_flags("codex", yolo),
             *_drop_overridden_args(
                 "codex",
