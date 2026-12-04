@@ -6,7 +6,7 @@
 from typing import Optional
 
 from agent_switch.providers.types import ProviderError
-from agent_switch.providers.utils import require_json
+from agent_switch.providers.utils import get_openai_model_capabilities, require_json
 
 LABEL = "OpenAI-compatible server"
 # The generic fallback uses only the common OpenAI API and its optional metadata, never native model
@@ -29,7 +29,7 @@ def _window(model: dict) -> Optional[int]:
 def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> list:
     listing = require_json(LABEL, base, "/v1/models", key, headers)
     return [
-        {"id": m["id"], "loaded": True, "context_length": _window(m)}
+        {"id": m["id"], "loaded": True, "context_length": _window(m), **get_openai_model_capabilities(m)}
         for m in (listing or {}).get("data") or []
         if isinstance(m, dict) and m.get("id")
     ]

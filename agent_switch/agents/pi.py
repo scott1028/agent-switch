@@ -142,6 +142,9 @@ def _pi_model_entry(
     should_warn: bool = True,
 ) -> dict:
     entry = {"id": model["id"]}
+    supports_image = model.get("supports_image")
+    if isinstance(supports_image, bool):
+        entry["input"] = ["text", "image"] if supports_image else ["text"]
     if thinking_format:
         # Pi offers thinking levels (and Shift+Tab cycling) only for a reasoning model.
         entry["reasoning"] = True
@@ -648,6 +651,7 @@ def write_pi_subagent_config(
     """Write private bootstrap data for the bundled Pi extension."""
     window = model.get("context_length") or model.get("max_context_length")
     window = int(window) if window else 32768
+    supports_image = model.get("supports_image")
     _write_private_json(
         path,
         {
@@ -657,6 +661,7 @@ def write_pi_subagent_config(
             "contextWindow": window,
             "maxTokens": _agent_output_limit(window, max_tokens),
             "approve": approve,
+            **({"supportsImage": supports_image} if isinstance(supports_image, bool) else {}),
             **({"headers": _pi_header_values(headers)} if headers else {}),
             **({"samplingParams": request_body} if request_body else {}),
         },
@@ -823,11 +828,13 @@ def pi(
         "pi", _PI_SAMPLING_PARAMS_MIN_VERSION
     ):
         server_options = server_options._replace(carried = frozenset())
+    proxy_models = [] if target.upstreams and not as_subagent else None
     base, key, entry = _connect(
         model,
         LoadOptions(max_seq_length, model_load),
         server_options = server_options,
         target = target,
+        proxy_models = proxy_models,
     )
     if as_subagent:
         if compact_at is not None:
@@ -874,7 +881,7 @@ def pi(
                 clear_screen = True,
             )
         return
-    served_models = _get_served_models(target, key, entry["id"])
+    served_models = _get_served_models(target, key, entry["id"], proxy_models)
     # Pi sets the thinking level itself where the server carries it, so /thinking and Shift+Tab
     # work; auto leaves thinking to the server's template.
     thinking_format = None

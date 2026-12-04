@@ -67,6 +67,17 @@ def get_has_custom_authorization(headers: dict) -> bool:
     return any(name.lower() == "authorization" for name in headers)
 
 
+def get_openai_model_capabilities(model: dict) -> dict:
+    """Read explicit input capabilities from a /v1/models entry."""
+    architecture = model.get("architecture")
+    modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+    if isinstance(modalities, list) and modalities and all(
+        isinstance(modality, str) and modality.strip() for modality in modalities
+    ):
+        return {"supports_image": "image" in modalities}
+    return {}
+
+
 def require_json(label: str, base: str, path: str, key: Optional[str] = None, headers: Optional[dict] = None) -> object:
     """Parsed body of a GET that must succeed, else a ProviderError naming the server."""
     try:

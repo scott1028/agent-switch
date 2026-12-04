@@ -293,6 +293,30 @@ def test_opencode_model_entry_gets_the_effort_variants():
     assert list(entry["variants"]) == ["none", "low", "medium", "high", "xhigh", "max"]
 
 
+@pytest.mark.parametrize("v2", [False, True], ids = ["v1", "v2"])
+def test_opencode_v1_only_writes_known_image_capabilities(v2):
+    provider = opencode_agent._opencode_provider(
+        BASE,
+        KEY,
+        {**MODEL, "supports_image": True},
+        v2 = v2,
+        served_models = [
+            {**MODEL, "supports_image": False},
+            {"id": "text", "supports_image": False},
+            {"id": "unknown"},
+        ],
+    )
+    capabilities = {
+        model_id: {field: model[field] for field in ("attachment", "modalities") if field in model}
+        for model_id, model in provider["models"].items()
+    }
+    expected = {MODEL["id"]: {}, "text": {}, "unknown": {}}
+    if not v2:
+        expected[MODEL["id"]] = {"attachment": True, "modalities": {"input": ["text", "image"]}}
+        expected["text"] = {"attachment": False, "modalities": {"input": ["text"]}}
+    assert capabilities == expected
+
+
 def test_opencode_provider_variants_cover_every_served_model():
     provider = opencode_agent._opencode_provider(
         BASE, "sk-test-abc", MODEL, served_models = [{"id": "other", "context_length": 8192}]

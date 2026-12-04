@@ -177,7 +177,7 @@ def _write_qwen_route(
         provider = provider_names[model_id.partition(":")[0]] if provider_names else target.name
         window = model["context_length"]
         extra_body = server_options._replace(provider = provider).request_body()
-        entries.append({
+        entry = {
             "id": _MODEL_PREFIX + model_id,
             "name": model_id,
             "baseUrl": f"{base}/v1",
@@ -190,7 +190,12 @@ def _write_qwen_route(
                 # Qwen looks up the namespaced id and sends the server's id on the wire.
                 "extra_body": {**extra_body, "model": model_id},
             },
-        })
+        }
+        supports_image = model.get("supports_image")
+        if isinstance(supports_image, bool):
+            entry["capabilities"] = {"vision": supports_image}
+            entry["generationConfig"]["modalities"] = {"image": supports_image}
+        entries.append(entry)
     # The private QWEN_HOME moves Qwen's default user skill directory.
     user_home = Path(os.environ.get("QWEN_HOME") or "~/.qwen")
     user_skills = user_home / "skills"

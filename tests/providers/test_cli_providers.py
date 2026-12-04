@@ -7,6 +7,7 @@ import json
 import shlex
 import subprocess
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,7 @@ from typer.testing import CliRunner
 
 import agent_switch.start as start
 from agent_switch import providers
+from agent_switch.core import proxy
 from agent_switch.core import storage as core_storage
 from agent_switch.providers import ollama as ollama_provider
 import shutil
@@ -33,6 +35,42 @@ def cli(tmp_path, monkeypatch):
 
     def invoke(*argv):
         return CliRunner().invoke(start.start_app, list(argv))
+
+    return invoke
+
+
+@pytest.fixture
+def routed_catalog(cli, monkeypatch):
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
+    monkeypatch.delenv("QWEN_HOME", raising = False)
+
+    def invoke(agent, *args):
+        catalog = {}
+
+        def run(command, env):
+            if agent == "qwen":
+                path = Path(env["QWEN_HOME"]) / "settings.json"
+                settings = json.loads(path.read_text(encoding = "utf-8"))
+                [models] = settings["modelProviders"].values()
+                catalog.update(
+                    models = {model["name"]: model for model in models},
+                    base = models[0]["baseUrl"], token = settings["env"][models[0]["envKey"]],
+                )
+            else:
+                path = Path(env["PI_CODING_AGENT_DIR"]) / "models.yml"
+                settings = yaml.safe_load(path.read_text(encoding = "utf-8"))
+                provider = settings["providers"]["agent-switch"]
+                catalog.update(
+                    models = {model["id"]: model for model in provider["models"]},
+                    base = provider["baseUrl"], token = env[provider["apiKey"]],
+                )
+            return SimpleNamespace(returncode = 0)
+
+        monkeypatch.setattr(subprocess, "run", run)
+        result = cli(agent, *args)
+        assert result.exception is None, result.exception
+        assert result.exit_code == 0, result.output
+        return catalog
 
     return invoke
 
@@ -348,6 +386,168 @@ def test_two_urls_omp_gets_the_proxy_token_through_the_env(cli, fake_server_pair
     assert provider["apiKey"] == "AGENT_SWITCH_OMP_API_KEY"
     token = seen["env"]["AGENT_SWITCH_OMP_API_KEY"]
     assert token and token != "server-key"
+
+
+def _assert_routed_image_support(agent, model, supports_image):
+    if agent == "qwen":
+        generation = model["generationConfig"]
+        if supports_image is None:
+            assert "capabilities" not in model and "modalities" not in generation
+        else:
+            assert model.get("capabilities") == {"vision": supports_image}
+            assert generation.get("modalities") == {"image": supports_image}
+    elif supports_image is None:
+        assert "input" not in model
+    else:
+        assert model.get("input") == (["text", "image"] if supports_image else ["text"])
+
+
+@pytest.mark.parametrize("agent", ["qwen", "omp"])
+@pytest.mark.parametrize("provider_args", [(), ("--provider", "openai")], ids = ["auto", "forced-openai"])
+def test_routed_agents_write_only_known_image_support(routed_catalog, fake_server, agent, provider_args):
+    vision_id = "unsloth/Qwen4-35B-A3B-UD-Q8_K_XL"
+    fake_server.route("GET", "/v1/models", body = {"data": [
+        {"id": vision_id, "owned_by": "llamacpp", "meta": {"n_ctx": 32768},
+         "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "text", "architecture": {"input_modalities": ["text"]}},
+        {"id": "unknown"},
+        {"id": "malformed", "architecture": {"input_modalities": ["image", 4]}},
+    ]})
+    fake_server.route("GET", "/props", body = {"modalities": {"vision": True}})
+
+    catalog = routed_catalog(agent, "--url", fake_server.base, *provider_args)
+    models = catalog["models"]
+    expected = {vision_id: True, "text": False, "unknown": None, "malformed": None}
+    assert models.keys() == expected.keys()
+    for model_id, supports_image in expected.items():
+        _assert_routed_image_support(agent, models[model_id], supports_image)
+    if provider_args:
+        assert {path for _, path, *_ in fake_server.requests} == {"/v1/models"}
+
+
+@pytest.mark.parametrize("agent", ["qwen", "omp"])
+@pytest.mark.parametrize("is_final_known", [True, False], ids = ["loaded-text", "loaded-unknown"])
+def test_routed_agents_keep_proxy_snapshot_image_support(
+    routed_catalog, fake_server_pair, monkeypatch, agent, is_final_known,
+):
+    left, right = fake_server_pair
+    left.route("GET", "/v1/models", body = {"data": [{
+        "id": "same", "context_length": 16384, "architecture": {"input_modalities": ["text", "image"]},
+    }]})
+    loaded = False
+
+    def list_right(_):
+        model = {"id": "same", "owned_by": "llamacpp",
+                 "status": {"value": "loaded" if loaded else "unloaded"}}
+        if loaded:
+            model["meta"] = {"n_ctx": 32768}
+            if is_final_known:
+                model["architecture"] = {"input_modalities": ["text"]}
+        else:
+            model["architecture"] = {"input_modalities": ["text", "image"]}
+        return 200, {"data": [model]}
+
+    def load_right(_):
+        nonlocal loaded
+        loaded = True
+        return 200, {"success": True}
+
+    right.route("GET", "/v1/models", list_right)
+    right.route("GET", "/props", body = {"role": "router", "modalities": {"vision": True}})
+    right.route("POST", "/models/load", load_right)
+    start_proxy = proxy.start_proxy
+    request_counts = []
+
+    def start_proxy_then_change_listing(routes, primary):
+        base, token = start_proxy(routes, primary)
+        request_counts.extend(len(server.requests) for server in (left, right))
+        left.route("GET", "/v1/models", body = {"data": [
+            {"id": "same", "context_length": 8192, "architecture": {"input_modalities": ["text"]}},
+            {"id": "new", "context_length": 4096},
+        ]})
+        return base, token
+
+    monkeypatch.setattr(proxy, "start_proxy", start_proxy_then_change_listing)
+    catalog = routed_catalog(agent, "--url", f"a:{left.base}", "--url", f"b:{right.base}", "--model", "b:same")
+    request = urllib.request.Request(
+        catalog["base"] + "/models", headers = {"Authorization": f"Bearer {catalog['token']}"},
+    )
+    with urllib.request.urlopen(request, timeout = 5) as response:
+        proxy_models = json.load(response)["data"]
+    assert proxy_models == [
+        {"id": "a:same", "object": "model", "owned_by": "a", "context_length": 16384},
+        {"id": "b:same", "object": "model", "owned_by": "b", "context_length": 32768},
+    ]
+    models = catalog["models"]
+    assert models.keys() == {model["id"] for model in proxy_models}
+    if agent == "qwen":
+        windows = {name: model["generationConfig"]["contextWindowSize"] for name, model in models.items()}
+    else:
+        windows = {name: model["contextWindow"] for name, model in models.items()}
+    assert windows == {model["id"]: model["context_length"] for model in proxy_models}
+    _assert_routed_image_support(agent, models["a:same"], True)
+    _assert_routed_image_support(agent, models["b:same"], False if is_final_known else None)
+    assert [len(server.requests) for server in (left, right)] == request_counts
+
+
+@pytest.mark.parametrize("agent", ["pi", "dsh", "dsh-tui", "opencode"])
+def test_routed_model_catalog_keeps_proxy_snapshot_and_unknown_window_warning(
+    cli, fake_server_pair, monkeypatch, tmp_path, agent,
+):
+    first, second = fake_server_pair
+    first.route("GET", "/v1/models", body = {"data": [
+        {"id": "shared", "context_length": 8192, "architecture": {"input_modalities": ["text"]}},
+    ]})
+    second.route("GET", "/v1/models", body = {"data": [
+        {"id": "shared", "context_length": 32768,
+         "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "unknown"},
+    ]})
+    start_proxy = proxy.start_proxy
+    request_counts = []
+
+    def start_proxy_then_change_listing(routes, primary):
+        base, token = start_proxy(routes, primary)
+        request_counts.extend(len(server.requests) for server in (first, second))
+        first.route("GET", "/v1/models", body = {"data": [{"id": "new", "context_length": 16384}]})
+        return base, token
+
+    monkeypatch.setattr(proxy, "start_proxy", start_proxy_then_change_listing)
+    set_start_attr(monkeypatch, "_resolve_agent", lambda name, hint, resolver: name)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode = 0))
+    if agent == "dsh-tui":
+        set_start_attr(monkeypatch, "_check_dsh_tui_start", lambda *args: ("dsh-tui", None))
+        set_start_attr(monkeypatch, "_check_dsh_tui_home", lambda *args: None)
+        set_start_attr(monkeypatch, "_align_dsh_tui_profile", lambda *args: None)
+    result = cli(
+        agent, "--url", f"a:{first.base}", "--url", f"b:{second.base}", "--model", "b:shared", "--persist",
+    )
+    assert result.exception is None, result.exception
+    assert result.exit_code == 0, result.output
+
+    home = tmp_path / "agents" / agent
+    if agent == "opencode":
+        models = _opencode_models(tmp_path)
+        windows = {model_id: row["limit"]["context"] for model_id, row in models.items()}
+        inputs = {model_id: row.get("modalities", {}).get("input") for model_id, row in models.items()}
+    else:
+        if agent == "pi":
+            settings = json.loads((home / ".pi" / "agent" / "models.json").read_text())
+        else:
+            # Read only the llm row. The TUI row carries custom !!js bindings.
+            patch = yaml.compose((home / "agent-switch.patch.yml").read_text())
+            llm_row = next(
+                row for row in patch.value
+                if any(key.value == "id" and value.value == "llm-pi-ai" for key, value in row.value)
+            )
+            settings = yaml.SafeLoader("").construct_document(llm_row)["config"]
+        models = settings["providers"]["agent-switch"]["models"]
+        windows = {row["id"]: row["contextWindow"] for row in models}
+        inputs = {row["id"]: row.get("input") for row in models}
+    assert windows == {"a:shared": 8192, "b:shared": 32768, "b:unknown": 250000}
+    assert inputs == {"a:shared": ["text"], "b:shared": ["text", "image"], "b:unknown": None}
+    assert [len(server.requests) for server in (first, second)] == request_counts
+    assert result.output.count("did not report a context length for b:unknown") == 1
 
 
 def test_two_urls_named_alike_fail(cli, fake_server_pair):

@@ -102,6 +102,13 @@ def _find(entries: list, wanted: str, module) -> Optional[dict]:
     return next((entry for entry in entries if _same_model(entry, wanted, module)), None)
 
 
+def _get_model_spec(entry: dict, window: Optional[int]) -> dict:
+    spec = {"id": entry["id"], "context_length": int(window) if window else None}
+    if "supports_image" in entry:
+        spec["supports_image"] = entry["supports_image"]
+    return spec
+
+
 def connect(
     target: Target,
     api_key: Optional[str],
@@ -110,7 +117,7 @@ def connect(
     needs: tuple = (),
     allow_load: bool = True,
 ) -> tuple:
-    """(base, key, entry) for a target; entry is {"id", "context_length"}, None when unreported."""
+    """(base, key, model spec) for a target, with a window and any known capabilities."""
     if context_length == SERVER_CONTEXT_LENGTH:
         context_length = None
     module = _MODULES[target.name]
@@ -178,7 +185,7 @@ def connect(
     for path in needs:
         if not endpoint_exists(base, path, key, headers):
             raise ProviderError(f"{module.LABEL} at {base} has no {_NEEDS.get(path, path)}.")
-    return base, key or NO_KEY, {"id": match["id"], "context_length": int(window) if window else None}
+    return base, key or NO_KEY, _get_model_spec(match, window)
 
 
 def _pick_server(targets: tuple, listings: list, model: Optional[str]) -> tuple:
@@ -213,11 +220,14 @@ def connect_servers(
     context_length: Optional[int],
     needs: tuple = (),
     allow_load: bool = True,
+    *,
+    proxy_models: Optional[list[dict]] = None,
 ) -> tuple:
     """(selected target, entry, routes) for two or more --url servers.
 
     routes maps each public NAME:ID to (Target, that server's own id, its key, its window), so
     the proxy can send a request to the server that serves it. entry["id"] is the public id.
+    When supplied, proxy_models receives the model specs from the same snapshot as the routes.
     """
     listings = []
     for target, key in zip(targets, keys):
@@ -234,28 +244,32 @@ def connect_servers(
                 raise ProviderError(
                     f"{target.server} at {target.base} has no {_NEEDS.get(path, path)}."
                 )
-    routes: dict = {}
-    for target, key, entries in zip(targets, keys, listings):
-        for listed in entries:
-            window = listed.get("context_length")
-            window = int(window) if window else DEFAULT_CONTEXT_LENGTH
-            routes[f"{target.server}:{listed['id']}"] = (target, listed["id"], key, window)
-    # A model connect just loaded is not in the listing taken above.
+    catalog = {
+        f"{target.server}:{listed['id']}": (target, key, listed)
+        for target, key, entries in zip(targets, keys, listings)
+        for listed in entries
+    }
+    # The connected model may be newly loaded or have newer metadata than the listing above.
     public_id = f"{selected.server}:{entry['id']}"
-    window = entry["context_length"] or DEFAULT_CONTEXT_LENGTH
-    routes[public_id] = (selected, entry["id"], keys[index], window)
+    catalog[public_id] = (selected, keys[index], entry)
+    routes = {}
+    for served_id, (target, key, listed) in catalog.items():
+        window = listed.get("context_length")
+        spec = _get_model_spec(listed, window or DEFAULT_CONTEXT_LENGTH)
+        routes[served_id] = (target, spec["id"], key, spec["context_length"])
+        if proxy_models is not None:
+            spec["id"] = served_id
+            if not window:
+                spec["is_window_assumed"] = True
+            proxy_models.append(spec)
     entry["id"] = public_id
     return selected, entry, routes
 
 
 def get_served_models(target: Target, api_key: Optional[str]) -> list:
-    """Listed models with server windows in server order; None when unreported."""
+    """Listed models with server windows and known capabilities in server order."""
     entries = _MODULES[target.name].models(target.base, api_key or None, target.headers)
-    served_models = []
-    for entry in entries:
-        window = entry.get("context_length")
-        served_models.append({"id": entry["id"], "context_length": int(window) if window else None})
-    return served_models
+    return [_get_model_spec(entry, entry.get("context_length")) for entry in entries]
 
 
 def get_has_template_kwargs(name: str) -> bool:

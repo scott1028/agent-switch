@@ -6,7 +6,7 @@
 from typing import Optional
 
 from agent_switch.providers.types import ProviderError
-from agent_switch.providers.utils import get_json, require_json
+from agent_switch.providers.utils import get_json, get_openai_model_capabilities, require_json
 
 LABEL = "vLLM"
 DEFAULT_URL = "http://127.0.0.1:8000"
@@ -29,7 +29,10 @@ def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> lis
     listing = require_json(LABEL, base, "/v1/models", key, headers)
     # max_model_len is vLLM's runtime-window extension to the /v1/models listing.
     return [
-        {"id": m["id"], "loaded": True, "context_length": m.get("max_model_len")}
+        {
+            "id": m["id"], "loaded": True, "context_length": m.get("max_model_len"),
+            **get_openai_model_capabilities(m),
+        }
         for m in (listing or {}).get("data") or []
         if isinstance(m, dict) and m.get("id")
     ]

@@ -196,6 +196,31 @@ def test_get_served_models_keeps_server_windows_uncapped(fake_server):
     ]
 
 
+@pytest.mark.parametrize("provider", ["llamacpp", "openai", "vllm"])
+def test_openai_listing_preserves_only_explicit_image_support(fake_server, provider):
+    fake_server.route("GET", "/v1/models", body = {"data": [
+        {"id": "vision", "architecture": {"input_modalities": ["text", "image"]}},
+        {"id": "text", "architecture": {"input_modalities": ["text", "audio"]}},
+        {"id": "missing"},
+        {"id": "empty", "architecture": {"input_modalities": []}},
+        {"id": "string", "architecture": {"input_modalities": "image"}},
+        {"id": "mixed", "architecture": {"input_modalities": ["image", False]}},
+        {"id": "blank", "architecture": {"input_modalities": ["image", "  "]}},
+        {"id": "invalid-architecture", "architecture": ["image"]},
+    ]})
+    target = Target(provider, fake_server.base)
+    expected = [
+        {"id": "vision", "context_length": None, "supports_image": True},
+        {"id": "text", "context_length": None, "supports_image": False},
+        *({"id": name, "context_length": None} for name in (
+            "missing", "empty", "string", "mixed", "blank", "invalid-architecture",
+        )),
+    ]
+    assert providers.get_served_models(target, None) == expected
+    for model in expected[:3]:
+        assert providers.connect(target, None, model["id"], None)[2] == model
+
+
 def test_server_that_needs_a_key_says_so(fake_server):
     fake_server.route("GET", "/v1/models", status = 401, body = {"error": "unauthorized"})
     with pytest.raises(ProviderError, match = "--api-key"):
@@ -258,6 +283,31 @@ def test_llamacpp_router_loads_the_requested_model(fake_server):
     fake_server.route("POST", "/models/load", load)
     _, _, entry = providers.connect(Target("llamacpp", fake_server.base), None, "jan-4b", None)
     assert entry == {"id": "jan-4b", "context_length": 8192}
+
+
+@pytest.mark.parametrize("role, has_multiple, architecture, modalities, expected", [
+    (None, False, {}, {"vision": True}, {"supports_image": True}),
+    (None, False, {}, {"vision": False}, {"supports_image": False}),
+    (None, False, {}, {"vision": "true"}, {}),
+    (None, False, {}, ["vision"], {}),
+    (None, False, {"input_modalities": ["text"]}, {"vision": True}, {"supports_image": False}),
+    (None, False, {"input_modalities": ["image"]}, {"vision": False}, {"supports_image": True}),
+    ("router", False, {}, {"vision": True}, {}),
+    (None, True, {}, {"vision": True}, {}),
+])
+def test_llamacpp_uses_props_vision_only_as_single_model_fallback(
+    fake_server, role, has_multiple, architecture, modalities, expected,
+):
+    fake_server.route("GET", "/props", body = {"role": role, "modalities": modalities})
+    models = [{"id": "model", "architecture": architecture}]
+    if has_multiple:
+        models.append({"id": "other"})
+    fake_server.route("GET", "/v1/models", body = {"data": models})
+    target = Target("llamacpp", fake_server.base)
+    assert providers.connect(target, None, "model", None)[2] == {
+        "id": "model", "context_length": None, **expected,
+    }
+    assert [path for _, path, *_ in fake_server.requests] == ["/v1/models", "/props"]
 
 
 # ── connect: Ollama ──
@@ -388,6 +438,38 @@ def test_lmstudio_uses_the_loaded_instance_window(fake_server):
     fake_server.route("GET", "/v1/models", body = {"object": "list", "data": [{"id": "qwen/qwen3-8b"}]})
     _, _, entry = providers.connect(Target("lmstudio", fake_server.base), None, None, None)
     assert entry == {"id": "qwen/qwen3-8b", "context_length": 16384}
+
+
+@pytest.mark.parametrize("version, listing, expected", [
+    (1, {"models": [
+        {"key": "vision", "capabilities": {"vision": True}, "loaded_instances": [
+            {"id": "instance-a", "config": {"context_length": 8192}},
+            {"id": "instance-b", "config": {"context_length": 4096}},
+        ]},
+        {"key": "text", "capabilities": {"vision": False}},
+        {"key": "unknown", "capabilities": {"vision": "true"}},
+    ]}, [
+        {"id": "instance-a", "context_length": 8192, "supports_image": True},
+        {"id": "instance-b", "context_length": 4096, "supports_image": True},
+        {"id": "text", "context_length": None, "supports_image": False},
+        {"id": "unknown", "context_length": None},
+    ]),
+    (0, {"data": [
+        {"id": "vision", "type": "vlm", "state": "loaded"},
+        {"id": "text", "type": "llm", "state": "loaded", "capabilities": {"vision": False}},
+        {"id": "unknown", "type": "llm", "state": "loaded"},
+    ]}, [
+        {"id": "vision", "context_length": None, "supports_image": True},
+        {"id": "text", "context_length": None, "supports_image": False},
+        {"id": "unknown", "context_length": None},
+    ]),
+])
+def test_lmstudio_uses_native_listing_image_support(fake_server, version, listing, expected):
+    fake_server.route("GET", "/v1/models", body = {"data": [{"id": "vision"}]})
+    fake_server.route("GET", f"/api/v{version}/models", body = listing)
+    target = Target("lmstudio", fake_server.base)
+    assert providers.get_served_models(target, None) == expected
+    assert providers.connect(target, None, None, None)[2] == expected[0]
 
 
 def test_lmstudio_loads_with_the_requested_context(fake_server):

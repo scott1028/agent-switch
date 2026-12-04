@@ -7,7 +7,9 @@ import time
 from typing import Optional
 
 from agent_switch.providers.types import ProviderError
-from agent_switch.providers.utils import error_detail, get_json, request_json, require_json
+from agent_switch.providers.utils import (
+    error_detail, get_json, get_openai_model_capabilities, request_json, require_json,
+)
 
 LABEL = "llama-server"
 DEFAULT_URL = "http://127.0.0.1:8080"
@@ -47,8 +49,12 @@ def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> lis
     props = get_json(base, "/props", key, headers = headers)
     # meta.n_ctx is the per-slot window a request gets; older builds only report it in /props.
     fallback = None
+    props_vision = None
     if isinstance(props, dict) and props.get("role") != "router":
         fallback = (props.get("default_generation_settings") or {}).get("n_ctx") or None
+        modalities = props.get("modalities")
+        if isinstance(modalities, dict):
+            props_vision = modalities.get("vision")
     entries = []
     for model in (listing or {}).get("data") or []:
         if not isinstance(model, dict) or not model.get("id"):
@@ -61,8 +67,11 @@ def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> lis
                 "aliases": [a for a in model.get("aliases") or [] if isinstance(a, str)],
                 "loaded": status in (None, "loaded"),
                 "context_length": meta.get("n_ctx") or fallback,
+                **get_openai_model_capabilities(model),
             }
         )
+    if len(entries) == 1 and "supports_image" not in entries[0] and isinstance(props_vision, bool):
+        entries[0]["supports_image"] = props_vision
     return entries
 
 

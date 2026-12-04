@@ -363,6 +363,10 @@ def _opencode_model_entry(
     v2: bool = False,
 ) -> dict:
     model_entry = {"name": model["id"]}
+    supports_image = model.get("supports_image")
+    if not v2 and isinstance(supports_image, bool):
+        model_entry["attachment"] = supports_image
+        model_entry["modalities"] = {"input": ["text", "image"] if supports_image else ["text"]}
     window = model.get("context_length") or model.get("max_context_length")
     if window:
         window = int(window)
@@ -749,13 +753,15 @@ def opencode(
         carried = _ALL_REQUEST_FIELDS,
         provider = target.name,
     )
+    proxy_models = [] if target.upstreams and not opencode_v2 else None
     base, key, entry = _connect(
         model,
         LoadOptions(max_seq_length, model_load),
         server_options = server_options,
         target = target,
+        proxy_models = proxy_models,
     )
-    served_models = _get_served_models(target, key, entry["id"])
+    served_models = _get_served_models(target, key, entry["id"], proxy_models)
     if opencode_v2:
         typer.echo(
             f"OpenCode V2 provider policies must allow '{_OPENCODE_PROVIDER}'.",

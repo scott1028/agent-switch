@@ -342,6 +342,9 @@ def _dsh_model_entry(
     should_warn: bool = True,
 ) -> dict:
     entry = {"id": model["id"]}
+    supports_image = model.get("supports_image")
+    if isinstance(supports_image, bool):
+        entry["input"] = ["text", "image"] if supports_image else ["text"]
     window = model.get("context_length") or model.get("max_context_length")
     if window:
         window = int(window)
@@ -392,6 +395,7 @@ def write_dsh_patch(
     served_models: Optional[list] = None,
     skills_root: Optional[str] = None,
     session_home: Optional[Path] = None,
+    boot_profile: Optional[str] = None,
 ) -> None:
     """Write the dsh loader patch that points the booted profile at the model server, and with
     session_home (the user's own DSH home) its session log and image store there.
@@ -446,6 +450,9 @@ def write_dsh_patch(
             "config": {"provider": _DSH_PROVIDER, "model": model["id"]},
         },
     ]
+    if boot_profile == "acp" and model.get("supports_image") is True:
+        # ACP chooses its own provider and model independently of agent-default-model.
+        entries.append({"id": "acp", "config": {"provider": _DSH_PROVIDER, "model": model["id"]}})
     if compact_at is not None and window:
         # dsh compacts once the context passes thresholdRatio of the model's window.
         entries.append(
@@ -1179,13 +1186,15 @@ def dsh(
         carried = carried,
         provider = target.name,
     )
+    proxy_models = [] if target.upstreams else None
     base, key, entry = _connect(
         model,
         LoadOptions(max_seq_length, model_load),
         server_options = server_options,
         target = target,
+        proxy_models = proxy_models,
     )
-    served_models = _get_served_models(target, key, entry["id"])
+    served_models = _get_served_models(target, key, entry["id"], proxy_models)
     with _session_config(_DSH_TUI_AGENT if is_tui else "dsh", launch, persist = persist) as home:
         if is_tui:
             # Recheck the real home: an unwritable agents dir falls back to the system temp dir.
@@ -1216,7 +1225,17 @@ def dsh(
                 "history instead of sharing yours.",
                 err = True,
             )
+        skills_arg = _agent_config_path(skills_root, [probe]) if skills else None
         patch = home / _DSH_PATCH_FILE
+        # A Windows dsh under WSL gets DSH_HOME translated through WSLENV, but not argv.
+        if is_tui:
+            # The launcher forwards only its leading options to dsh, so ours goes first and a
+            # caller's own --patch keeps its place after it.
+            command = [launcher, "--patch", _agent_config_path(patch, [launcher]), *ctx.args]
+        else:
+            command = _dsh_command(ctx.args, _agent_config_path(patch, ["dsh"]))
+        # dsh-tui boots the dsh-tui profile (references/dsh-tui/src/tuiSettingsFile.ts:106-109).
+        boot_profile = "dsh-tui" if is_tui else _get_dsh_boot_profile(command)
         write_dsh_patch(
             base,
             entry,
@@ -1229,26 +1248,18 @@ def dsh(
             is_tui = is_tui,
             mcp_servers = mcp_servers,
             served_models = served_models,
-            skills_root = _agent_config_path(skills_root, [probe]) if skills else None,
+            skills_root = skills_arg,
             session_home = session_home,
+            boot_profile = boot_profile,
         )
-        # A Windows dsh under WSL gets DSH_HOME translated through WSLENV, but not argv.
-        if is_tui:
-            # The launcher forwards only its leading options to dsh, so ours goes first and a
-            # caller's own --patch keeps its place after it.
-            command = [launcher, "--patch", _agent_config_path(patch, [launcher]), *ctx.args]
-        else:
-            command = _dsh_command(ctx.args, _agent_config_path(patch, ["dsh"]))
-        if compact_at is not None and _get_dsh_boot_profile(command) == "web":
+        if compact_at is not None and boot_profile == "web":
             typer.echo(
                 "Warning: --compact-at is ignored for dsh's web profile. "
                 "Use --profile headless to apply it.",
                 err = True,
             )
         if session_home is not None:
-            # dsh-tui boots the dsh-tui profile (references/dsh-tui/src/tuiSettingsFile.ts:106-109).
-            profile = "dsh-tui" if is_tui else _get_dsh_boot_profile(command)
-            _warn_dsh_user_session_rows(session_home, profile)
+            _warn_dsh_user_session_rows(session_home, boot_profile)
         write_dsh_user_resources(dsh_home, is_tui = is_tui)
         env = {
             _DSH_ENV_KEY: key,

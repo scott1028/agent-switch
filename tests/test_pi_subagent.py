@@ -476,6 +476,58 @@ test("concurrent tool calls share the four-agent cap", async () => {{
     assert max(observed) == 4
 
 
+@pytest.mark.parametrize("supports_image", [True, False, None])
+def test_pi_subagent_extension_registers_the_bootstrap_image_input(tmp_path, supports_image):
+    bun = shutil.which("bun")
+    if bun is None:
+        pytest.skip("Bun is required to execute the bundled Pi extension")
+
+    config = tmp_path / "subagent.json"
+    metadata = {"supportsImage": supports_image} if supports_image is not None else {}
+    config.write_text(
+        json.dumps({
+            "baseUrl": "http://127.0.0.1:8000/v1",
+            "apiKey": "private-token",
+            "model": "local-model",
+            **metadata,
+        }),
+        encoding = "utf-8",
+    )
+    extension = Path(__file__).parents[1] / "agent_switch" / "agents" / "pi_subagent.ts"
+    wanted = ["text", "image"] if supports_image else ["text"]
+    test_file = tmp_path / "pi-input.test.ts"
+    test_file.write_text(
+        f"""
+import {{ expect, mock, test }} from "bun:test";
+import {{ pathToFileURL }} from "node:url";
+
+mock.module("typebox", () => ({{
+    Type: {{ Array: (value) => value, Object: (value) => value,
+            Optional: (value) => value, String: (value) => value }},
+}}));
+
+test("the selectable model and local agent use the configured input", async () => {{
+    process.env.AGENT_SWITCH_PI_SUBAGENT_CONFIG = {str(config)!r};
+    const {{ default: register }} = await import(pathToFileURL({str(extension)!r}).href);
+    for (const isChild of [false, true]) {{
+        process.env.AGENT_SWITCH_PI_SUBAGENT_CHILD = isChild ? "1" : "0";
+        let models;
+        register({{
+            registerProvider(_name, provider) {{ models = provider.models; }},
+            registerTool() {{}},
+        }});
+        expect(models[0].input).toEqual({json.dumps(wanted)});
+    }}
+}});
+""",
+        encoding = "utf-8",
+    )
+    completed = subprocess.run(
+        [bun, "test", str(test_file)], capture_output = True, text = True, timeout = 15,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
 def test_pi_reloaded_extension_keeps_its_configuration(tmp_path):
     bun = shutil.which("bun")
     if bun is None:

@@ -515,6 +515,9 @@ def _get_omp_model_entry(
     should_warn: bool,
 ) -> dict:
     entry = {"id": model["id"]}
+    supports_image = model.get("supports_image")
+    if isinstance(supports_image, bool):
+        entry["input"] = ["text", "image"] if supports_image else ["text"]
     compat = {}
     if thinking_format:
         # omp offers thinking levels only for a reasoning model.
@@ -1163,8 +1166,14 @@ def _run_omp_session(
             )
         write_omp_user_sessions(agent_dir, source)
         session_dir = _get_omp_user_session_dir(source)
-        base, key, entry = _connect(model, load, server_options = server_options, target = target)
-        served_models = _get_served_models(target, key, entry["id"])
+        proxy_models = []
+        base, key, entry = _connect(
+            model, load, server_options = server_options, target = target, proxy_models = proxy_models,
+        )
+        if target.upstreams:
+            served_models = _get_served_models(target, key, entry["id"], proxy_models = proxy_models)
+        else:
+            served_models = _get_served_models(target, key, entry["id"])
         # omp sets the thinking level itself where the server carries it, as Pi does; auto
         # leaves thinking to the server's template.
         thinking_format = None

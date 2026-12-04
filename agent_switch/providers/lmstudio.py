@@ -41,6 +41,16 @@ def can_load(base: str, key: Optional[str], headers: Optional[dict] = None) -> b
     return _v1_models(base, key, headers) is not None
 
 
+def _get_model_capabilities(model: dict) -> dict:
+    capabilities = model.get("capabilities")
+    vision = capabilities.get("vision") if isinstance(capabilities, dict) else None
+    if isinstance(vision, bool):
+        return {"supports_image": vision}
+    if model.get("type") == "vlm":
+        return {"supports_image": True}
+    return {}
+
+
 def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> list:
     require_json(LABEL, base, "/v1/models", key, headers)
     listing = _v1_models(base, key, headers)
@@ -49,6 +59,7 @@ def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> lis
         for model in listing:
             if not isinstance(model, dict) or model.get("type", "llm") != "llm" or not model.get("key"):
                 continue
+            capabilities = _get_model_capabilities(model)
             instances = model.get("loaded_instances") or []
             for instance in instances:
                 config = instance.get("config") or {}
@@ -57,10 +68,11 @@ def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> lis
                         "id": instance.get("id") or model["key"],
                         "loaded": True,
                         "context_length": config.get("context_length"),
+                        **capabilities,
                     }
                 )
             if not instances:
-                entries.append({"id": model["key"], "loaded": False, "context_length": None})
+                entries.append({"id": model["key"], "loaded": False, "context_length": None, **capabilities})
         return entries
     for model in _v0_models(base, key, headers) or []:
         if model.get("type", "llm") not in ("llm", "vlm") or not model.get("id"):
@@ -71,6 +83,7 @@ def models(base: str, key: Optional[str], headers: Optional[dict] = None) -> lis
                 "id": model["id"],
                 "loaded": loaded,
                 "context_length": model.get("loaded_context_length") if loaded else None,
+                **_get_model_capabilities(model),
             }
         )
     return entries

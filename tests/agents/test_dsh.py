@@ -25,6 +25,7 @@ from agent_switch.core import (
     install as core_install,
     session as core_session,
 )
+from agent_switch.providers import vllm
 from tests.cli_support import (
     BASE,
     KEY,
@@ -105,6 +106,24 @@ def test_dsh_carries_reasoning_and_warns_about_sampling(fake_vllm, tmp_path, mon
 @pytest.fixture()
 def dsh_patch(tmp_path):
     return tmp_path / "agent-switch.patch.yml"
+
+
+def test_dsh_patch_writes_only_known_model_image_input(tmp_path):
+    path = tmp_path / "agent-switch.patch.yml"
+    dsh_agent.write_dsh_patch(
+        BASE,
+        {**MODEL, "supports_image": True},
+        path,
+        served_models = [
+            {**MODEL, "supports_image": False},
+            {"id": "text", "supports_image": False},
+            {"id": "unknown"},
+        ],
+    )
+    models = _dsh_entries(path)["llm-pi-ai"]["config"]["providers"]["agent-switch"]["models"]
+    assert {model["id"]: model["input"] for model in models if "input" in model} == {
+        MODEL["id"]: ["text", "image"], "text": ["text"],
+    }
 
 
 def test_write_dsh_patch_fresh(dsh_patch):
@@ -298,6 +317,39 @@ def test_connect_dsh_no_launch(fake_vllm, tmp_path):
     assert entries["llm-pi-ai"]["config"]["providers"]["agent-switch"]["baseURL"] == f"{BASE}/v1"
     # dsh 0.1.7 imports a settings.yaml into the profile only after boot, so none is written.
     assert not (home / "settings.yaml").exists()
+
+
+@pytest.mark.parametrize("supports_image, forwarded, should_route_acp", [
+    (True, ("--profile", "acp"), True),
+    (True, ("--patch", "mine.yml", "--profile=acp"), True),
+    (False, ("--profile=acp",), False),
+    (None, ("--profile=acp",), False),
+    (True, ("--profile=headless",), False),
+    (True, ("web", "--", "--profile=acp"), False),
+    (True, ("--profile=acp", "--dump-config"), False),
+])
+def test_dsh_routes_acp_only_for_the_booted_profile_and_vision_model(
+    fake_vllm, tmp_path, monkeypatch, supports_image, forwarded, should_route_acp,
+):
+    metadata = {"supports_image": supports_image} if supports_image is not None else {}
+    monkeypatch.setattr(vllm, "models", lambda *args: [{**MODEL, "loaded": True, **metadata}])
+
+    result = CliRunner().invoke(
+        start.start_app, ["dsh", "--url", BASE, "--no-launch", "--", *forwarded],
+    )
+    assert result.exit_code == 0, result.output
+    patch = tmp_path / "agents" / "dsh" / "agent-switch.patch.yml"
+    entries = _dsh_entries(patch)
+    if should_route_acp:
+        assert entries.get("acp") == {
+            "id": "acp", "config": {"provider": "agent-switch", "model": MODEL["id"]},
+        }
+        [model] = entries["llm-pi-ai"]["config"]["providers"]["agent-switch"]["models"]
+        assert model.get("input") == ["text", "image"]
+    else:
+        assert "acp" not in entries
+    if "mine.yml" in forwarded:
+        assert _launch_command(result.output) == ["dsh", "--patch", str(patch), *forwarded]
 
 
 @pytest.mark.parametrize("is_configured", [False, True])

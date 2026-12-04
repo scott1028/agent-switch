@@ -315,7 +315,7 @@ export default function localSubagent(pi: ExtensionAPI): void {
 				id: model,
 				name: `${model} (local)`,
 				reasoning: false,
-				input: ["text"],
+				input: config.supportsImage === true ? ["text", "image"] : ["text"],
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				contextWindow,
 				maxTokens,

@@ -856,6 +856,37 @@ def test_pi_local_entry_leaves_degenerate_entries_alone(tmp_path, entry):
     assert pi_agent._pi_local_entry(entry, tmp_path, tmp_path, frozenset()) == entry
 
 
+def test_pi_config_writes_only_known_model_image_input(tmp_path):
+    path = tmp_path / "models.json"
+    pi_agent.write_pi_config(
+        BASE,
+        KEY,
+        {**MODEL, "supports_image": True},
+        path,
+        served_models = [
+            {**MODEL, "supports_image": False},
+            {"id": "text", "supports_image": False},
+            {"id": "unknown"},
+        ],
+    )
+    models = json.loads(path.read_text())["providers"]["agent-switch"]["models"]
+    assert {model["id"]: model["input"] for model in models if "input" in model} == {
+        MODEL["id"]: ["text", "image"], "text": ["text"],
+    }
+
+
+@pytest.mark.parametrize("supports_image", [True, False, None])
+def test_pi_subagent_bootstrap_writes_only_known_image_support(tmp_path, supports_image):
+    path = tmp_path / "subagent.json"
+    metadata = {"supports_image": supports_image} if supports_image is not None else {}
+    pi_agent.write_pi_subagent_config(BASE, KEY, {**MODEL, **metadata}, path)
+    config = json.loads(path.read_text())
+    if supports_image is None:
+        assert "supportsImage" not in config
+    else:
+        assert config.get("supportsImage") is supports_image
+
+
 @pytest.mark.parametrize("yolo", [False, True])
 def test_connect_pi_as_subagent_preserves_cloud_parent(fake_vllm, tmp_path, yolo):
     args = [

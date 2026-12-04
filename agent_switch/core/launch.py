@@ -399,15 +399,11 @@ def _connect(
                 load.max_seq_length or None,
                 needs,
                 allow_load = load.allow_load,
+                proxy_models = proxy_models,
             )
             base, token = proxy.start_proxy(routes, (target.upstreams[0], keys[0]))
         except ProviderError as exc:
             _fail(str(exc))
-        if proxy_models is not None:
-            proxy_models.extend(
-                {"id": public_id, "context_length": window}
-                for public_id, (_target, _model_id, _key, window) in routes.items()
-            )
         for upstream in target.upstreams:
             if upstream.is_given_key:
                 _remember_key(cache, upstream.base, upstream.api_key)
@@ -427,11 +423,14 @@ def _connect(
 
 
 def _get_served_models(
-    target: Target, key: Optional[str], model_id: str, *, should_warn: bool = True
+    target: Target, key: Optional[str], model_id: str, proxy_models: Optional[list[dict]] = None,
+    *, should_warn: bool = True,
 ) -> list:
     """Listed models; unreported windows fall back to the default with one warning."""
     try:
-        if not target.upstreams:
+        if proxy_models is not None:
+            served_models = proxy_models
+        elif not target.upstreams:
             served_models = providers.get_served_models(target, key)
         else:
             # Several servers: each listing uses the key settled for it at resolve time, and
@@ -446,7 +445,7 @@ def _get_served_models(
     unreported = [
         served["id"]
         for served in served_models
-        if not served["context_length"] and served["id"] != model_id
+        if (not served["context_length"] or served.get("is_window_assumed")) and served["id"] != model_id
     ]
     for served in served_models:
         if not served["context_length"]:
