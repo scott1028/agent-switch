@@ -10,10 +10,8 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-import typer
-
 from agent_switch.core import platform as core_platform
-from agent_switch.core.options import _fail
+from agent_switch.core.options import _echo_verbose, _fail
 from agent_switch.core.skills import write_skills_overlay
 from agent_switch.core.storage import _read_json_object, _write_private_json
 
@@ -36,7 +34,7 @@ def _move_aside(target: Path) -> None:
             f"Couldn't move {target} aside ({error}); close any agent still running from it "
             "and re-run."
         )
-    typer.echo(f"Moved earlier session data from {target} to {moved}.", err = True)
+    _echo_verbose(f"Moved earlier session data from {target} to {moved}.", err = True)
 
 
 def link_user_store(source: Path, target: Path, *, is_file: bool = False) -> bool:

@@ -68,8 +68,10 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _agent_output_limit,
+    _echo_verbose,
     _fail,
     _get_compaction_keep,
     _get_compaction_reserve,
@@ -284,7 +286,7 @@ def _opencode_subagent_inline_config(
             experimental.setdefault("subagent_depth", legacy_depth)
             inline["experimental"] = experimental
     elif executable is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: OpenCode is not installed, so provider filters could not be checked. "
             f"The target configuration must allow '{_OPENCODE_PROVIDER}'.",
             err = True,
@@ -339,7 +341,7 @@ def _opencode_output_env(model: dict, max_tokens: Optional[int], v2: bool = Fals
     if not max_tokens:
         return {}
     if not window:
-        typer.echo(
+        _echo_verbose(
             "Warning: the server did not report the model's context length, so --max-tokens is ignored.",
             err = True,
         )
@@ -443,7 +445,7 @@ def _opencode_global_mcp(v2: bool = False) -> tuple[dict, dict]:
             data = _parse_jsonc(path.read_text(encoding = "utf-8"))
         except (ValueError, OSError):
             # Still unparseable after the JSONC handling; leave its servers on.
-            typer.echo(
+            _echo_verbose(
                 f"Warning: couldn't parse {path}; its MCP servers stay enabled in this session.",
                 err = True,
             )
@@ -502,7 +504,7 @@ def write_opencode_config(
 ) -> dict:
     config = _read_json_object(path)
     if config is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {path} — add an '{_OPENCODE_PROVIDER}' provider "
             "there yourself, or move the file aside and re-run.",
             err = True,
@@ -549,7 +551,7 @@ def write_opencode_config(
         if disabled_native:
             if "servers" in mounted:
                 # One document cannot hold both a server named servers and the native map.
-                typer.echo(
+                _echo_verbose(
                     "Warning: OpenCode 2 reads mcp.servers as its server map, so your global MCP "
                     "server named 'servers' stays enabled in this session.",
                     err = True,
@@ -613,7 +615,7 @@ def write_opencode_config(
                 permission["external_directory"] = {"*": "ask"}
     if json.dumps(config, sort_keys = True) != before:
         _write_private_json(path, config)
-        typer.echo(f"Updated {path}")
+        _echo_verbose(f"Updated {path}")
     return session_permission
 
 
@@ -623,6 +625,7 @@ def opencode(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     max_seq_length: int = _CONTEXT_OPTION,
     reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,
     reasoning_effort: Optional[str] = _REASONING_EFFORT_OPTION,
@@ -697,7 +700,7 @@ def opencode(
         _check_alias(alias)
     should_copy_skills = bool(skills and _wsl_windows_executable([command_name]))
     if should_copy_skills:
-        typer.echo(
+        _echo_verbose(
             f"Note: {command_name} runs as a Windows program, so injected skills are copied; "
             "restart to pick up edits."
         )
@@ -763,18 +766,18 @@ def opencode(
     )
     served_models = _get_served_models(target, key, entry["id"], proxy_models)
     if opencode_v2:
-        typer.echo(
+        _echo_verbose(
             f"OpenCode V2 provider policies must allow '{_OPENCODE_PROVIDER}'.",
             err = True,
         )
     if as_subagent:
         if compact_at is not None:
-            typer.echo(
+            _echo_verbose(
                 "Warning: --compact-at does not apply with --as-subagent for OpenCode; ignoring it.",
                 err = True,
             )
         if compact_keep is not None:
-            typer.echo(
+            _echo_verbose(
                 "Warning: --compact-keep does not apply with --as-subagent for OpenCode; ignoring it.",
                 err = True,
             )
@@ -822,7 +825,7 @@ def opencode(
                 "prompt": _SUBAGENT_INSTRUCTIONS,
             }
             env["OPENCODE_CONFIG_CONTENT"] = json.dumps(inline_config)
-            typer.echo(f"The local model is available as @{_SUBAGENT_NAME} and in /models.")
+            _echo_verbose(f"The local model is available as @{_SUBAGENT_NAME} and in /models.")
             _run(
                 base,
                 entry,

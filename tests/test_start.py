@@ -8,8 +8,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -282,7 +284,7 @@ def test_agent_help_draws_each_table_panel(monkeypatch, title, rows):
 
 # The eli5 help budget: each agent subcommand stays short at 80 columns. The details live in
 # the README, so growing an option's help past this line is a deliberate change to review.
-_AGENT_HELP_MAX_LINES = 202
+_AGENT_HELP_MAX_LINES = 205
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex", "opencode", "pi", "dsh"])
@@ -344,3 +346,58 @@ def test_launch_drops_provider_credentials(agent, unset, fake_vllm, monkeypatch)
     captured = _capture_launch(monkeypatch, [agent, "--url", BASE])
     for name in unset:
         assert name not in captured["env"]
+
+
+# ── quiet by default: agent-switch's own notes need --verbose or AGENT_SWITCH_VERBOSE=1 ──
+
+
+def _fake_agent_run(monkeypatch, returncode = 0):
+    monkeypatch.setattr(shutil, "which", lambda name, path = None: f"/usr/local/bin/{name}")
+    monkeypatch.setattr(
+        subprocess, "run", lambda command, env = None, **kwargs: SimpleNamespace(returncode = returncode)
+    )
+    set_start_attr(monkeypatch, "_claude_flags", lambda *a, **k: [])
+    set_start_attr(monkeypatch, "_opencode_command", lambda *_: ("opencode2", True))
+
+
+@pytest.mark.parametrize(
+    "argv, returncode",
+    [
+        (["opencode", "--url", BASE], 0),  # OpenCode V2: policy note, Updated, ready at
+        (["claude", "--url", BASE], 3),  # exit-code note
+        (["claude"], 0),  # native note
+    ],
+)
+def test_launch_prints_nothing_of_its_own_by_default(fake_vllm, monkeypatch, argv, returncode):
+    monkeypatch.delenv("AGENT_SWITCH_VERBOSE")
+    _fake_agent_run(monkeypatch, returncode)
+    result = CliRunner().invoke(start.start_app, argv)
+    assert result.exit_code == returncode, result.output
+    assert result.output == ""
+
+
+@pytest.mark.parametrize("flag, env", [(["--verbose"], None), ([], "1")])
+def test_verbose_brings_back_the_launch_notes(fake_vllm, monkeypatch, flag, env):
+    monkeypatch.delenv("AGENT_SWITCH_VERBOSE")
+    if env:
+        monkeypatch.setenv("AGENT_SWITCH_VERBOSE", env)
+    _fake_agent_run(monkeypatch)
+    result = CliRunner().invoke(start.start_app, ["opencode", "--url", BASE, *flag])
+    assert result.exit_code == 0, result.output
+    assert "Updated " in result.output
+    assert f"vLLM ready at {BASE}" in result.output
+
+
+def test_quiet_no_launch_still_prints_the_recipe(fake_vllm, monkeypatch):
+    monkeypatch.delenv("AGENT_SWITCH_VERBOSE")
+    result = CliRunner().invoke(start.start_app, ["opencode", "--url", BASE, "--no-launch"])
+    assert result.exit_code == 0, result.output
+    assert _launch_command(result.output) == ["opencode"]
+    assert "ready at" not in result.output and "Updated " not in result.output
+
+
+def test_quiet_still_prints_errors(fake_vllm, monkeypatch):
+    monkeypatch.delenv("AGENT_SWITCH_VERBOSE")
+    result = CliRunner().invoke(start.start_app, ["opencode", "--url", "http://127.0.0.1:9", "--no-launch"])
+    assert result.exit_code == 1
+    assert result.output.strip()

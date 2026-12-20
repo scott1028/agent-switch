@@ -61,9 +61,11 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _agent_output_limit,
     _drop_overridden_args,
+    _echo_verbose,
     _fail,
     _refuse_local_only,
     _yolo_command_flags,
@@ -210,7 +212,7 @@ def _write_qwen_route(
         try:
             user_settings = _parse_jsonc(user_settings_path.read_text(encoding = "utf-8-sig"))
         except (ValueError, OSError):
-            typer.echo(
+            _echo_verbose(
                 f"Warning: couldn't parse {user_settings_path}; your Qwen hooks won't run in "
                 "this session.",
                 err = True,
@@ -251,6 +253,7 @@ def qwen(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     yolo: bool = _YOLO_OPTION,
     persist: bool = _PERSIST_OPTION,
     model_load: bool = _MODEL_LOAD_OPTION,

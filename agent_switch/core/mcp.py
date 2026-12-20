@@ -11,9 +11,13 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
-import typer
-
-from agent_switch.core.options import _HEADER_NAME_TOKEN, _HEADER_VALUE_TEXT, _SERVER_NAME_RE, _fail
+from agent_switch.core.options import (
+    _HEADER_NAME_TOKEN,
+    _HEADER_VALUE_TEXT,
+    _SERVER_NAME_RE,
+    _echo_verbose,
+    _fail,
+)
 from agent_switch.core.storage import _agent_switch_home, _read_json_object, _write_private_text
 
 
@@ -315,7 +319,7 @@ def _shortcut_headers(headers: Optional[list], shortcuts: dict, selected: list) 
         if header_name.lower() == "authorization" and "${" not in header_value:
             # agent-switch stays running until the agent exits, so a literal value sits in the
             # process list for the whole session.
-            typer.echo(
+            _echo_verbose(
                 f"Warning: --mcp-header {header_name}=... is a literal value, visible in the "
                 "process list while the session runs; pass it as '${VAR}' instead.",
                 err = True,

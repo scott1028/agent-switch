@@ -67,8 +67,10 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _drop_overridden_args,
+    _echo_verbose,
     _fail,
     _refuse_local_only,
     _yolo_command_flags,
@@ -451,11 +453,11 @@ def _get_claude_skill_flags(config: Path, skills: Optional[dict]) -> list:
     if not skills:
         return []
     if should_copy:
-        typer.echo(
+        _echo_verbose(
             "Note: claude runs as a Windows program, so injected skills are copied; "
             "restart to pick up edits."
         )
-    typer.echo(
+    _echo_verbose(
         f"Injected skills: {', '.join(skills)}. If one shares a name with an existing skill, "
         "Claude Code 2.1.309 or newer lists it as agent-switch:<name>; older versions hide it."
     )
@@ -514,6 +516,7 @@ def claude(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     max_seq_length: int = _CONTEXT_OPTION,
     reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,
     reasoning_effort: Optional[str] = _REASONING_EFFORT_OPTION,
@@ -644,7 +647,7 @@ def claude(
     )
     model_id = entry["id"]
     if compact_at is not None:
-        typer.echo(
+        _echo_verbose(
             "Warning: Claude Code uses --compact-at only to compact earlier than its built-in "
             "trigger, never later.",
             err = True,
@@ -677,7 +680,7 @@ def claude(
                 *_yolo_command_flags("claude", yolo),
                 *_drop_overridden_args("claude", ctx.args, _yolo_command_flags("claude", yolo)),
             ]
-            typer.echo(
+            _echo_verbose(
                 "A local agent is available. Ask Claude to spawn a local agent."
             )
             _run(

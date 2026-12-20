@@ -73,8 +73,10 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _drop_overridden_args,
+    _echo_verbose,
     _fail,
     _refuse_local_only,
     _yolo_command_flags,
@@ -412,7 +414,7 @@ def write_codex_config(
         config.write_text(merged, encoding = "utf-8")
         # http_headers can carry a secret Authorization, so keep the file owner-only like the JSON configs.
         config.chmod(0o600)
-        typer.echo(f"Updated {config}")
+        _echo_verbose(f"Updated {config}")
 
     # oss_provider here too: codex --oss picks the provider from it, and the profile layer must beat a user-set value (a built-in provider name) in config.toml.
     profile_text = (
@@ -433,7 +435,7 @@ def write_codex_config(
         ) + "\n"
         if not catalog.exists() or catalog.read_text(encoding = "utf-8") != catalog_text:
             catalog.write_text(catalog_text, encoding = "utf-8")
-            typer.echo(f"Updated {catalog}")
+            _echo_verbose(f"Updated {catalog}")
         # Resolve relative to the profile file. This also survives WSL launching a Windows Codex binary, where a Linux absolute path inside TOML would not be usable.
         profile_text += f"model_catalog_json = {json.dumps(catalog.name)}\n"
         catalog_written = True
@@ -451,7 +453,7 @@ def write_codex_config(
     profile = home / f"{_CODEX_PROFILE}.config.toml"
     if not profile.exists() or profile.read_text(encoding = "utf-8") != profile_text:
         profile.write_text(profile_text, encoding = "utf-8")
-        typer.echo(f"Updated {profile}")
+        _echo_verbose(f"Updated {profile}")
 
 
 def write_codex_subagent_bridge(
@@ -580,11 +582,11 @@ def write_codex_user_sessions(home: Path, env: dict, *, alias: Optional[str] = N
     and this session resume each other's threads; never copies. A codex-<x> alias shares
     ~/.<alias>, by the usual convention. False when this session keeps its own history."""
     if _wsl_windows_executable(["codex"]):
-        typer.echo(_CODEX_WSL_HISTORY_NOTE)
+        _echo_verbose(_CODEX_WSL_HISTORY_NOTE)
         return False
     source_home = Path.home() / f".{alias}" if alias else _codex_source_home()
     if alias and not source_home.is_dir():
-        typer.echo(
+        _echo_verbose(
             f"Note: {source_home} is not a directory, so this session keeps its own history "
             "instead of sharing it."
         )
@@ -647,7 +649,7 @@ def write_codex_parent_overlay(
     is_windows_codex = bool(_wsl_windows_executable(["codex"]))
     is_shared = should_share_history and not is_windows_codex
     if is_windows_codex:
-        typer.echo(_CODEX_WSL_HISTORY_NOTE)
+        _echo_verbose(_CODEX_WSL_HISTORY_NOTE)
     if is_shared and env is not None:
         _share_codex_sqlite_home(source_home, env)
     elif not is_shared:
@@ -707,7 +709,7 @@ def _get_codex_hook_flags(source_home: Path, home: Path, names: tuple) -> list:
         import tomllib
     except ImportError:
         if (source_home / "hooks.json").is_file():
-            typer.echo(
+            _echo_verbose(
                 "Note: Python 3.10 can't read your codex hook approvals, so codex asks you to "
                 "review your hooks in this session.",
                 err = True,
@@ -782,6 +784,7 @@ def codex(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     max_seq_length: int = _CONTEXT_OPTION,
     reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,
     reasoning_effort: Optional[str] = _REASONING_EFFORT_OPTION,
@@ -860,7 +863,7 @@ def codex(
         _check_alias(alias)
     should_copy_skills = bool(skills and _wsl_windows_executable(["codex"]))
     if should_copy_skills:
-        typer.echo(
+        _echo_verbose(
             "Note: codex runs as a Windows program, so injected skills are copied; "
             "restart to pick up edits."
         )
@@ -946,7 +949,7 @@ def codex(
         needs = ("/v1/responses",),
     )
     if compact_at is not None and compact_at > _CODEX_COMPACT_CEILING:
-        typer.echo(
+        _echo_verbose(
             f"Warning: Codex caps auto-compaction at 90% of the window, so --compact-at "
             f"{compact_at} acts as {_CODEX_COMPACT_CEILING}.",
             err = True,
@@ -977,7 +980,7 @@ def codex(
                 *_yolo_command_flags("codex", yolo),
                 *_drop_overridden_args("codex", ctx.args, _yolo_command_flags("codex", yolo)),
             ]
-            typer.echo(
+            _echo_verbose(
                 "A local agent is available. Ask Codex to spawn a local agent."
             )
             _run(

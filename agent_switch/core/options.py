@@ -310,6 +310,29 @@ _PERSIST_OPTION = typer.Option(
 )
 
 
+# Quiet by default, like the agent run directly; --verbose brings back agent-switch's own notes.
+_is_verbose = False
+
+
+def _set_verbose(is_verbose: bool) -> None:
+    global _is_verbose
+    _is_verbose = is_verbose
+
+
+# Eager, so it is set before any other option's callback; click runs it on every call, even unset.
+_VERBOSE_OPTION = typer.Option(
+    False,
+    "--verbose",
+    envvar = "AGENT_SWITCH_VERBOSE",
+    show_envvar = False,
+    is_eager = True,
+    expose_value = False,
+    callback = _set_verbose,
+    rich_help_panel = _PANEL_SESSION,
+    help = "Show agent-switch's own notes.",
+)
+
+
 _PROJECT_PLANS_OPTION = typer.Option(
     True,
     "--project-plans/--no-project-plans",
@@ -588,7 +611,7 @@ def _drop_overridden_args(
             end += 1
         dropped = agent_args[index:end]
         dropped_text = name if name in redact_values else " ".join(dropped)
-        typer.echo(
+        _echo_verbose(
             f"agent-switch: dropped {dropped_text}; agent-switch's {name} applies.",
             err = True,
         )
@@ -698,6 +721,11 @@ def _consume_positional_model(model: Optional[str], args: list) -> tuple:
     return args[0], args[1:]
 
 
+def _echo_verbose(message: str, *, err: bool = False) -> None:
+    if _is_verbose:
+        typer.echo(message, err = err)
+
+
 def _fail(message: str) -> NoReturn:
     typer.echo(message, err = True)
     raise typer.Exit(code = 1)
@@ -796,7 +824,7 @@ def opencode_output_limit(window: int, max_tokens: Optional[int] = None) -> int:
 def _agent_output_limit(window: int, max_tokens: Optional[int]) -> int:
     output = opencode_output_limit(window, max_tokens)
     if max_tokens and output < max_tokens:
-        typer.echo(
+        _echo_verbose(
             f"Warning: --max-tokens {max_tokens} leaves too little of the {window:,}-token "
             f"context for the conversation; using {output:,}.",
             err = True,
@@ -822,7 +850,7 @@ def _warn_compact_keep_ignored(models: list, compact_keep: Optional[float]) -> N
     """Name the models a --compact-keep ratio cannot reach; 0 writes nothing anyway."""
     assumed = [model["id"] for model in models if model.get("is_window_assumed")]
     if compact_keep and assumed:
-        typer.echo(
+        _echo_verbose(
             f"Warning: the server did not report a context length for {', '.join(assumed)}, "
             "so --compact-keep is ignored for them.",
             err = True,

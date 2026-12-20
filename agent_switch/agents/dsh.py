@@ -70,8 +70,10 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _agent_output_limit,
+    _echo_verbose,
     _fail,
     _refuse_local_only,
     opencode_output_limit,
@@ -287,7 +289,7 @@ def _check_dsh_tui_args(agent: str, args: list[str]) -> None:
         index += 1
     if has_patch:
         # Callers own their overlays, so they keep their order after ours; say what that can undo.
-        typer.echo(
+        _echo_verbose(
             "Warning: a --patch you pass is applied after agent-switch's and replaces whole config "
             "blocks; a dsh-tui row there must restate provider, model, backend and the "
             "preset/workspace/sessionId bindings, or it overrides the agent-switch route.",
@@ -531,7 +533,7 @@ def write_dsh_patch(
     if not path.exists() or path.read_text(encoding = "utf-8") != text:
         # Private: a --header value may be a token.
         _write_private_text(path, text)
-        typer.echo(f"Updated {path}")
+        _echo_verbose(f"Updated {path}")
 
 
 def _write_dsh_mcp_patch(
@@ -558,7 +560,7 @@ def _write_dsh_mcp_patch(
     if not path.exists() or path.read_text(encoding = "utf-8") != text:
         # Private: a --header value may be a token.
         _write_private_text(path, text)
-        typer.echo(f"Updated {path}")
+        _echo_verbose(f"Updated {path}")
 
 
 # Launcher handoff variables dsh-tui reads with ??, so an inherited one must be removed, not emptied.
@@ -800,7 +802,7 @@ def _warn_dsh_user_session_rows(source_home: Path, profile: Optional[str]) -> No
             if row_id in ("session-persistence-jsonl", "attachment-local"):
                 found.append(f"{row_id} in {path}")
     if found:
-        typer.echo(
+        _echo_verbose(
             f"Warning: your own patch sets {', '.join(found)}; this session does not follow your "
             "settings for those rows (root, compression, dshHome), so it may not see or open "
             "sessions your own dsh writes elsewhere.",
@@ -876,7 +878,7 @@ def _align_dsh_tui_profile(launcher: str, harness: str, dsh_home: Path, home: Pa
     if match is None or not _get_is_version_newer(match[1], installed):
         return
     version = match[1]
-    typer.echo(
+    _echo_verbose(
         f"Updating the dsh-tui profile in {profile} from v{installed} to v{version}, "
         "the version of your dsh-tui launcher.",
         err = True,
@@ -902,7 +904,7 @@ def _align_dsh_tui_profile(launcher: str, harness: str, dsh_home: Path, home: Pa
             f"Couldn't update the dsh-tui profile in {profile} to v{version} (exit {code}); "
             f"run `{manual}`, then retry."
         )
-    typer.echo(
+    _echo_verbose(
         f"Warning: couldn't update the dsh-tui profile in {profile} to v{version} (exit {code}), "
         f"so dsh-tui starts with v{installed}; to update it, run `{manual}`.",
         err = True,
@@ -938,11 +940,11 @@ def _check_dsh_tui_skills(dsh_home: Path, home: Path, *, is_native: bool) -> Non
         preferences = _read_json_object(home / ".dsh-tui" / "agent-preset.json") or {}
         preset = preferences.get("preset")
     if isinstance(preset, str) and preset and preset not in _DSH_TUI_SKILL_PRESETS:
-        typer.echo(
+        _echo_verbose(
             f"Warning: injected skills do not reach dsh-tui preset {preset!r}; "
             "use standard, ptc or liangshen.", err = True,
         )
-    typer.echo("Injected skills reach dsh-tui's standard, ptc and liangshen presets on dsh 0.1.7 or newer.")
+    _echo_verbose("Injected skills reach dsh-tui's standard, ptc and liangshen presets on dsh 0.1.7 or newer.")
 
 
 def write_dsh_user_resources(dsh_home: Path, *, is_tui: bool) -> None:
@@ -961,7 +963,7 @@ def write_dsh_user_resources(dsh_home: Path, *, is_tui: bool) -> None:
         # prepared still holds them, so clear those and link nothing.
         manifest_path.unlink(missing_ok = True)
         if any((source_home / name).exists() for name in _DSH_USER_RESOURCE_ENTRIES):
-            typer.echo(
+            _echo_verbose(
                 "Warning: your AGENTS.md and skills won't load in this session: a Windows dsh "
                 "under WSL cannot follow links made from WSL.",
                 err = True,
@@ -980,7 +982,7 @@ def write_dsh_user_resources(dsh_home: Path, *, is_tui: bool) -> None:
         except OSError:
             if source.is_dir():
                 if not _create_directory_junction(source, target):
-                    typer.echo(
+                    _echo_verbose(
                         f"Warning: couldn't link {source} into the dsh session.", err = True
                     )
                     continue
@@ -996,6 +998,7 @@ def dsh(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     max_seq_length: int = _CONTEXT_OPTION,
     max_tokens: Optional[int] = _MAX_TOKENS_OPTION,
     reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,
@@ -1103,7 +1106,7 @@ def dsh(
             should_copy_skills = bool(skills and _wsl_windows_executable([probe]))
             write_skills(skills_root, skills, should_copy = should_copy_skills)
             if should_copy_skills:
-                typer.echo(
+                _echo_verbose(
                     f"Note: {probe} runs as a Windows program, so injected skills are copied; "
                     "restart to pick up edits."
                 )
@@ -1210,7 +1213,7 @@ def dsh(
         should_copy_skills = bool(skills and _wsl_windows_executable([probe]))
         write_skills(skills_root, skills, should_copy = should_copy_skills)
         if should_copy_skills:
-            typer.echo(
+            _echo_verbose(
                 f"Note: {probe} runs as a Windows program, so injected skills are copied; "
                 "restart to pick up edits."
             )
@@ -1220,7 +1223,7 @@ def dsh(
             # A Windows dsh would need the WSL paths translated, and its write locks are named by
             # path, so it keeps its own history (a Windows dsh-tui is refused from WSL above).
             session_home = None
-            typer.echo(
+            _echo_verbose(
                 "Warning: dsh runs as a Windows program here, so this session keeps its own "
                 "history instead of sharing yours.",
                 err = True,
@@ -1253,7 +1256,7 @@ def dsh(
             boot_profile = boot_profile,
         )
         if compact_at is not None and boot_profile == "web":
-            typer.echo(
+            _echo_verbose(
                 "Warning: --compact-at is ignored for dsh's web profile. "
                 "Use --profile headless to apply it.",
                 err = True,

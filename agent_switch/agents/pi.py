@@ -65,9 +65,11 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _agent_output_limit,
     _drop_overridden_args,
+    _echo_verbose,
     _fail,
     _get_compaction_keep,
     _get_compaction_reserve,
@@ -182,7 +184,7 @@ def write_pi_config(
 ) -> None:
     config = _read_json_object(path)
     if config is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {path} — add an '{_PI_PROVIDER}' provider there "
             "yourself, or move the file aside and re-run.",
             err = True,
@@ -215,7 +217,7 @@ def write_pi_config(
     _subdict(config, "providers")[_PI_PROVIDER] = provider_entry
     if json.dumps(config, sort_keys = True) != before:
         _write_private_json(path, config)
-        typer.echo(f"Updated {path}")
+        _echo_verbose(f"Updated {path}")
 
 
 def write_pi_thinking_default(agent_dir: Path) -> None:
@@ -357,7 +359,7 @@ def _link_user_dir(source: Path, target: Path) -> bool:
         target.symlink_to(source, target_is_directory = True)
     except OSError:
         if not _create_directory_junction(source, target):
-            typer.echo(f"Warning: couldn't link {source} into the Pi session.", err = True)
+            _echo_verbose(f"Warning: couldn't link {source} into the Pi session.", err = True)
             return False
     return True
 
@@ -509,7 +511,7 @@ def write_pi_user_resources(agent_dir: Path, home: Path, *, skills: Optional[dic
         _clear_pi_user_resources(agent_dir, home)
         if skills is not None:
             write_skills_overlay(skills_root, None, skills, should_copy = True)
-        typer.echo(
+        _echo_verbose(
             "Note: pi runs as a Windows program, which can't follow links into WSL, so this "
             "session keeps its own history instead of sharing yours."
         )
@@ -519,7 +521,7 @@ def write_pi_user_resources(agent_dir: Path, home: Path, *, skills: Optional[dic
     configured = (os.environ.get("PI_CODING_AGENT_DIR") or "").strip()
     if configured and not source.is_dir():
         # Otherwise this looks exactly like the bug this function exists to fix.
-        typer.echo(
+        _echo_verbose(
             f"Warning: PI_CODING_AGENT_DIR points at {source}, which is not a directory; "
             "no Pi extensions or packages will load in this session.",
             err = True,
@@ -551,7 +553,7 @@ def write_pi_user_resources(agent_dir: Path, home: Path, *, skills: Optional[dic
     user_settings_path = source / "settings.json"
     user_settings = _read_json_object(user_settings_path)
     if user_settings is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {user_settings_path}; "
             "Pi packages listed there won't load in this session.",
             err = True,
@@ -560,7 +562,7 @@ def write_pi_user_resources(agent_dir: Path, home: Path, *, skills: Optional[dic
     settings_path = agent_dir / "settings.json"
     settings = _read_json_object(settings_path)
     if settings is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {settings_path}; your Pi packages won't load in this session.",
             err = True,
         )
@@ -569,7 +571,7 @@ def write_pi_user_resources(agent_dir: Path, home: Path, *, skills: Optional[dic
     previous = _read_json_object(manifest_path)
     if previous is None:
         # Provenance is lost, so entries the user has since removed cannot be reconciled.
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {manifest_path}; Pi resources copied by an earlier "
             "launch stay in this session even if you removed them since.",
             err = True,
@@ -591,7 +593,7 @@ def write_pi_user_resources(agent_dir: Path, home: Path, *, skills: Optional[dic
         own = settings.get(key)
         if own is not None and not isinstance(own, list):
             # Pi types these as arrays; leave a shape we do not understand alone.
-            typer.echo(
+            _echo_verbose(
                 f"Warning: {settings_path} has a non-list {key!r}; "
                 "leaving it as is, so your Pi entries for it won't load in this session.",
                 err = True,
@@ -674,6 +676,7 @@ def pi(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     max_seq_length: int = _CONTEXT_OPTION,
     max_tokens: Optional[int] = _MAX_TOKENS_OPTION,
     reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,
@@ -764,7 +767,7 @@ def pi(
         _check_alias(alias)
     should_copy_skills = bool(skills and _wsl_windows_executable(["pi"]))
     if should_copy_skills:
-        typer.echo(
+        _echo_verbose(
             "Note: pi runs as a Windows program, so injected skills are copied; "
             "restart to pick up edits."
         )
@@ -838,12 +841,12 @@ def pi(
     )
     if as_subagent:
         if compact_at is not None:
-            typer.echo(
+            _echo_verbose(
                 "Warning: --compact-at does not apply with --as-subagent for Pi; ignoring it.",
                 err = True,
             )
         if compact_keep is not None:
-            typer.echo(
+            _echo_verbose(
                 "Warning: --compact-keep does not apply with --as-subagent for Pi; ignoring it.",
                 err = True,
             )
@@ -867,7 +870,7 @@ def pi(
                 *_yolo_command_flags("pi", yolo),
                 *_drop_overridden_args("pi", ctx.args, _yolo_command_flags("pi", yolo)),
             ]
-            typer.echo(
+            _echo_verbose(
                 "A local agent is available, and the model is in /model. "
                 "Ask Pi to spawn a local agent."
             )
@@ -962,7 +965,7 @@ def pi(
                     env["PI_CODING_AGENT_SESSION_DIR"] = expanded
                 else:
                     # A recipe may run in another project, so it never carries this one's value.
-                    typer.echo(
+                    _echo_verbose(
                         f"Note: {project_path} sets sessionDir {project_dir!r}, and the session's "
                         "pi reads its ~ against the moved HOME; before you run this recipe, "
                         f"export PI_CODING_AGENT_SESSION_DIR={expanded} in your shell, or make "

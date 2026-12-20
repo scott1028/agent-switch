@@ -65,9 +65,11 @@ from agent_switch.core.options import (
     _TOP_K_OPTION,
     _TOP_P_OPTION,
     _URL_OPTION,
+    _VERBOSE_OPTION,
     _YOLO_OPTION,
     _agent_output_limit,
     _drop_overridden_args,
+    _echo_verbose,
     _fail,
     _get_compaction_keep,
     _refuse_local_only,
@@ -360,7 +362,7 @@ def _write_omp_secret_key(user_key: Path, target: Path) -> None:
     except (OSError, UnicodeDecodeError):
         with contextlib.suppress(OSError):
             temp.unlink(missing_ok = True)
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't link or copy your {user_key} into the omp session ({target}); "
             "with secrets on, the session hides them with a key of its own, which your own omp "
             "can't read back.",
@@ -567,7 +569,7 @@ def write_omp_models(
     149-163)."""
     config = _read_omp_yaml(path)
     if config is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {path} — add an '{_OMP_PROVIDER}' provider there "
             "yourself, or move the file aside and re-run.",
             err = True,
@@ -602,7 +604,7 @@ def write_omp_models(
     if not path.exists() or path.read_text(encoding = "utf-8") != text:
         # Private: it holds the key.
         _write_private_text(path, text)
-        typer.echo(f"Updated {path}")
+        _echo_verbose(f"Updated {path}")
 
 
 def _get_omp_setting(config: dict, key: str):
@@ -670,7 +672,7 @@ def write_omp_config(
     # Read as omp writes it (utils/src/yaml-config.ts:5-7), so a date-like string stays one.
     config = _read_omp_yaml(path)
     if config is None:
-        typer.echo(
+        _echo_verbose(
             f"Warning: couldn't parse {path}; omp's onboarding, thinking level and compaction "
             "keep their defaults in this session.",
             err = True,
@@ -903,7 +905,7 @@ def _link_omp_user_entry(source: Path, target: Path) -> bool:
         pass
     if source.is_dir():
         if not _create_directory_junction(source, target):
-            typer.echo(f"Warning: couldn't link {source} into the omp session.", err = True)
+            _echo_verbose(f"Warning: couldn't link {source} into the omp session.", err = True)
         return False
     # Copy beside the target, then rename it in, so a copy that fails part way leaves nothing.
     temp = target.with_name(f".{target.name}.agent-switch-copy")
@@ -914,7 +916,7 @@ def _link_omp_user_entry(source: Path, target: Path) -> bool:
     except OSError:
         with contextlib.suppress(OSError):
             temp.unlink(missing_ok = True)
-        typer.echo(f"Warning: couldn't link or copy {source} into the omp session.", err = True)
+        _echo_verbose(f"Warning: couldn't link or copy {source} into the omp session.", err = True)
         return False
 
 
@@ -958,6 +960,7 @@ def omp(
     api_key: Optional[list[str]] = _KEY_OPTION,
     header: Optional[list[str]] = _HEADER_OPTION,
     launch: bool = _LAUNCH_OPTION,
+    _verbose: bool = _VERBOSE_OPTION,
     max_seq_length: int = _CONTEXT_OPTION,
     max_tokens: Optional[int] = _MAX_TOKENS_OPTION,
     reasoning: Optional[Literal["on", "off", "auto"]] = _REASONING_OPTION,

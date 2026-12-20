@@ -14,13 +14,12 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
-import typer
 import yaml
 
 from agent_switch.core.install import _probe_env, _which_with_install_dirs
 from agent_switch.core.launch import _resolved_launch_command
 from agent_switch.core.mcp import _URL_SCHEME_RE, _parse_name_value
-from agent_switch.core.options import _fail
+from agent_switch.core.options import _echo_verbose, _fail
 from agent_switch.core.platform import _create_directory_junction, _is_junction, _remove_overlay_entry
 from agent_switch.core.storage import _read_json_object, _write_private_json
 
@@ -133,7 +132,7 @@ def _download_skill(url: str, *, is_skill_set: bool = False) -> Path:
     cache_key = f"skill-set:{url}" if is_skill_set else url
     target = root / hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:12] / leaf
     if target.is_dir():
-        typer.echo(f"Using cached {label} {url} from {target}; delete that folder to download it again.")
+        _echo_verbose(f"Using cached {label} {url} from {target}; delete that folder to download it again.")
         return target
     degit = _which_with_install_dirs("degit")
     if degit is None:
@@ -194,7 +193,7 @@ def _download_skill(url: str, *, is_skill_set: bool = False) -> Path:
             # The first download is the only run that knows these drops; cache runs show nothing.
             for name, losers in dropped.items():
                 losers_text = ", ".join(f"{base}/{loser.as_posix()}" for loser in reversed(losers))
-                typer.echo(
+                _echo_verbose(
                     f"agent-switch: skill set {url}: skill {name} uses {target / name}; "
                     f"dropped {losers_text}.",
                     err = True,
@@ -299,7 +298,7 @@ def load_skills(
         losers = [loser for loser in losers if os.path.realpath(loser) != winner]
         if not losers:
             continue
-        typer.echo(
+        _echo_verbose(
             f"agent-switch: skill {name} uses {skills[name]}; "
             f"dropped {', '.join(str(loser) for loser in reversed(losers))}.",
             err = True,

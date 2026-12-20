@@ -10,6 +10,7 @@ import pytest
 
 import agent_switch.providers.utils as provider_utils
 from agent_switch import providers
+from agent_switch.core import options as core_options
 from agent_switch.core import storage as core_storage
 from tests.cli_support import BASE, KEY, MODEL
 from tests.start_split import set_start_attr
@@ -30,6 +31,13 @@ def _plain_cli_output(monkeypatch):
         monkeypatch.delenv(var, raising = False)
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("TERM", "dumb")
+
+
+@pytest.fixture(autouse = True)
+def _verbose_output(monkeypatch):
+    """Show agent-switch's own notes, which most tests assert on; quiet-default cases unset it."""
+    monkeypatch.setenv("AGENT_SWITCH_VERBOSE", "1")
+    monkeypatch.setattr(core_options, "_is_verbose", True)
 
 
 @pytest.fixture(autouse = True)

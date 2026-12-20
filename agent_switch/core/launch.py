@@ -28,6 +28,7 @@ from agent_switch.core.options import (
     LoadOptions,
     ServerOptions,
     _SAMPLING_FIELDS,
+    _echo_verbose,
     _fail,
     parse_headers,
     parse_server_headers,
@@ -354,7 +355,7 @@ def _warn_unsent_pins(server_options: ServerOptions) -> None:
         and not (name == "reasoning" and server_options.reasoning == "auto")
     ]
     if unsent:
-        typer.echo(f"Warning: this agent can't send {', '.join(unsent)} itself, so it is ignored.", err = True)
+        _echo_verbose(f"Warning: this agent can't send {', '.join(unsent)} itself, so it is ignored.", err = True)
 
 
 def _fill_unreported_window(entry: dict) -> None:
@@ -363,7 +364,7 @@ def _fill_unreported_window(entry: dict) -> None:
         return
     entry["context_length"] = providers.DEFAULT_CONTEXT_LENGTH
     entry["is_window_assumed"] = True
-    typer.echo(
+    _echo_verbose(
         f"Warning: the server did not report {entry['id']}'s context length; using "
         f"{providers.DEFAULT_CONTEXT_LENGTH:,} tokens. Pass --context-length <tokens> to set it.",
         err = True,
@@ -385,7 +386,7 @@ def _connect(
     _warn_unsent_pins(server_options)
     _, dropped = providers.request_body(target.name, server_options._replace(provider = None).request_body())
     for name in dropped:
-        typer.echo(f"Warning: {label} ignores {_REQUEST_FLAGS[name]}, so it is left out.", err = True)
+        _echo_verbose(f"Warning: {label} ignores {_REQUEST_FLAGS[name]}, so it is left out.", err = True)
     cache = _provider_key_cache_path()
     if target.upstreams:
         # Every server already carries the key settled for this session; the agent only ever sees
@@ -452,7 +453,7 @@ def _get_served_models(
             served["context_length"] = providers.DEFAULT_CONTEXT_LENGTH
             served["is_window_assumed"] = True
     if unreported and should_warn:
-        typer.echo(
+        _echo_verbose(
             f"Warning: the server did not report a context length for {', '.join(unreported)}; "
             f"using {providers.DEFAULT_CONTEXT_LENGTH:,} tokens for them.",
             err = True,
@@ -475,11 +476,11 @@ def _run(
     if launch and clear_screen:
         click.clear()
     if _active_target.upstreams:
-        typer.echo(f"agent-switch proxy ready at {base} · model {entry['id']}")
+        _echo_verbose(f"agent-switch proxy ready at {base} · model {entry['id']}")
         for upstream in _active_target.upstreams:
-            typer.echo(f"{upstream.server}: {providers.label(upstream.name)} at {upstream.base}")
+            _echo_verbose(f"{upstream.server}: {providers.label(upstream.name)} at {upstream.base}")
     else:
-        typer.echo(f"{providers.label(_active_target.name)} ready at {base} · model {entry['id']}")
+        _echo_verbose(f"{providers.label(_active_target.name)} ready at {base} · model {entry['id']}")
     if not launch:
         env, wsl_env_bridge = _wsl_shim_env(command, env, unset_env)
         _print_env(
@@ -497,7 +498,7 @@ def _run(
     )
     if code:
         # A failed session must not end silently behind the agent's own output.
-        typer.echo(f"The agent exited with code {code}.")
+        _echo_verbose(f"The agent exited with code {code}.")
     raise typer.Exit(code = code)
 
 
@@ -514,7 +515,7 @@ def _run_native(
     """Native launch: the agent keeps its own model, login and config; only shared flags were added."""
     if launch and clear_screen:
         click.clear()
-    typer.echo(f"{agent} runs with its own model, login and config.")
+    _echo_verbose(f"{agent} runs with its own model, login and config.")
     if not launch:
         env, wsl_env_bridge = _wsl_shim_env(command, env, unset_env)
         _print_env(
@@ -531,5 +532,5 @@ def _run_native(
         unset_env = unset_env,
     )
     if code:
-        typer.echo(f"The agent exited with code {code}.")
+        _echo_verbose(f"The agent exited with code {code}.")
     raise typer.Exit(code = code)

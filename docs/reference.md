@@ -90,6 +90,23 @@ agent-switch opencode --url a:http://127.0.0.1:8080 --url b:http://127.0.0.1:114
 - `--provider` without `--url` uses that server's usual port. `--provider openai` always needs
   `--url`.
 
+### What agent-switch prints
+
+agent-switch stays quiet by default, so a session looks the same as starting the agent yourself.
+Add `--verbose`, or set `AGENT_SWITCH_VERBOSE=1`, when something does not work as expected: you
+then see the server and model it connected to, the session files it wrote, and every note and
+warning this page mentions.
+
+These print with or without `--verbose`:
+
+- errors that stop agent-switch before the agent starts
+- the env and command that `--no-launch` prints
+- the result of `--global-project-plans`, `--no-global-project-plans` and `--uninstall-completion`
+
+Two programs agent-switch runs for you print their own output either way: `degit` on the first
+download of a `--skill` or `--skill-set` URL, and `dsh plugin --profile dsh-tui add` when
+agent-switch updates an older dsh-tui profile.
+
 ### API keys and storage
 
 - `--api-key` (or `AGENT_SWITCH_API_KEY`) is sent as `Bearer <api-key>`.
