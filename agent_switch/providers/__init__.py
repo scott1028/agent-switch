@@ -222,10 +222,11 @@ def connect_servers(
     allow_load: bool = True,
     *,
     proxy_models: Optional[list[dict]] = None,
+    model_separator: str = ":",
 ) -> tuple:
     """(selected target, entry, routes) for two or more --url servers.
 
-    routes maps each public NAME:ID to (Target, that server's own id, its key, its window), so
+    routes maps each public model ID to (Target, that server's own id, its key, its window), so
     the proxy can send a request to the server that serves it. entry["id"] is the public id.
     When supplied, proxy_models receives the model specs from the same snapshot as the routes.
     """
@@ -245,12 +246,12 @@ def connect_servers(
                     f"{target.server} at {target.base} has no {_NEEDS.get(path, path)}."
                 )
     catalog = {
-        f"{target.server}:{listed['id']}": (target, key, listed)
+        f"{target.server}{model_separator}{listed['id']}": (target, key, listed)
         for target, key, entries in zip(targets, keys, listings)
         for listed in entries
     }
     # The connected model may be newly loaded or have newer metadata than the listing above.
-    public_id = f"{selected.server}:{entry['id']}"
+    public_id = f"{selected.server}{model_separator}{entry['id']}"
     catalog[public_id] = (selected, keys[index], entry)
     routes = {}
     for served_id, (target, key, listed) in catalog.items():

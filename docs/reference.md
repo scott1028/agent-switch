@@ -399,8 +399,9 @@ With two or more `--url`:
 
 - agent-switch starts a reverse proxy on `127.0.0.1` at a random port. Every agent sees this one
   base URL.
-- Every model id becomes `NAME:ID`, so models with the same name stay apart. Each request goes to
-  the server that serves its `model`, and `/v1/models` merges the servers' lists.
+- Model ids use `NAME:ID` to keep servers apart. FreeHand's model picker uses `NAME/ID` so it can
+  recognize the model family after the slash. Each request goes to the server that serves its
+  `model`, and `/v1/models` merges the servers' lists.
 - The proxy answers only requests that carry its session token (`Authorization: Bearer …` or
   `x-api-key`), and it lives exactly as long as the session.
 
@@ -423,7 +424,7 @@ agent-switch opencode --url a:http://127.0.0.1:8080 --url b:http://127.0.0.1:114
   `SERVER:` is refused and `AGENT_SWITCH_API_KEY` is ignored, so one server's key never reaches
   another.
 
-Qwen translates sampling and reasoning flags for each server. Other agents use the first server's
+Qwen and FreeHand translate sampling and reasoning flags for each server. Other agents use the first server's
 provider type for these flags. The `model` field in a response is the upstream server's own id.
 A Windows agent reaching the proxy from WSL is untested.
 
@@ -437,7 +438,8 @@ Put agent arguments after `--`; they reach the agent unchanged, for example
 - A flag agent-switch also sends to the agent (such as `--yolo`) is dropped after `--`, with a note
   on stderr.
 - `--yolo`, `--dangerously-skip-permissions` and `--dangerously-bypass-approvals-and-sandbox` are the
-  same switch: any spelling works for any agent and turns on that agent's own auto-approve.
+  same switch for agents with an auto-approval mode. FreeHand does not support `--yolo` or
+  `--as-subagent`.
 
 ### Session history
 
@@ -456,6 +458,7 @@ session through agent-switch, or resume an agent-switch session natively.
 |---|---|---|
 | claude | `~/.claude/projects` | agent-switch changes only the config |
 | qwen | your Qwen storage in native mode | Routed sessions use their own `QWEN_RUNTIME_DIR`. |
+| freehand | `sessions` under `$FREEHAND_HOME` (default `~/.freehand`) | Native launches keep their normal history. Local launches have their own `FREEHAND_HOME`. |
 | opencode | `~/.local/share/opencode` | agent-switch changes only the config |
 | omp | your omp agent dir, or `$XDG_DATA_HOME/omp` and `$XDG_STATE_HOME/omp` | links, see [OMP](#omp-oh-my-pi) |
 | pi | `sessions` in your pi agent dir | a link, see below |
@@ -465,7 +468,11 @@ session through agent-switch, or resume an agent-switch session natively.
 
 - `--persist` keeps the agent-switch session folder between runs: settings and other state changed
   inside the session, and dsh-tui's installed profile. It is on by default for codex and dsh-tui;
-  Qwen needs it to resume a routed session. Other agents resume without it.
+  Qwen and FreeHand need it to resume a routed session.
+- FreeHand's `--persist` and `--no-launch` share one profile per direct server. Two launches
+  using that profile share `config.json`. A later launch can change the MCP servers visible to
+  an earlier conversation that is still running. Without `--persist`, a launched profile is temporary.
+  Routed launches reject FreeHand's `--api-base` to keep the server's key at its configured address.
 - codex with `--url` or `--provider` keeps `CODEX_HOME` in a session folder that stays between
   runs, so its `agent_switch` profile, and a `/model` pick made there, never touch your
   `config.toml`. codex records each new thread's file path through `CODEX_HOME` and keeps that
@@ -608,7 +615,7 @@ agent-switch claude-personal --no-global-project-plans
   server that is already running. `--no-model-load` makes it a pure client that never loads,
   reloads or unloads anything; the model must already be loaded.
 - `--compact-at 0.85` starts the agent's auto-compaction when 85% of the window is used, scaled per
-  agent (Claude Code, Codex, OpenCode, Pi, OMP, DeepSeek Harness and Qwen Code). The range is
+  agent (Claude Code, Codex, OpenCode, Pi, OMP, DeepSeek Harness, Qwen Code and FreeHand). The range is
   0.5–0.95. Leave it unset to use the agent's default.
   - Claude Code applies the fraction to its own effective window (the window minus its output
     reserve), so it can only start compaction earlier than its built-in trigger, never later.
@@ -620,14 +627,17 @@ agent-switch claude-personal --no-global-project-plans
     own window.
   - Qwen gets it as `context.autoCompactThreshold` on each model's window. Qwen can compact
     earlier on small windows. Qwen rejects `--compact-keep` and `--as-subagent`.
+  - FreeHand enables automatic summaries for new conversations at the requested fraction of a
+    known context window. Use `--context-length` when the server omits the window. Resumed
+    conversations keep their saved settings.
 - `--compact-keep 0.3` keeps the most recent 30% of the window beside the summary when OpenCode,
-  Pi or OMP compacts. Unset keeps 20%, so a 250,000-token window keeps 50,000 tokens and a
+  Pi, OMP or FreeHand compacts. Unset keeps 20%, so a 250,000-token window keeps 50,000 tokens and a
   1,000,000-token window keeps 200,000. The range is 0–0.4. `0` leaves the agent's own default
-  (OpenCode 2.x 15,000 tokens, Pi and OMP 20,000). With `--as-subagent` the flag is ignored with a
+  (OpenCode 2.x 15,000 tokens, Pi, OMP and FreeHand 20,000). With `--as-subagent` the flag is ignored with a
   warning.
-  - A model whose window the server does not report gets no amount and uses the agent's own
-    default. A `--compact-keep` you passed is ignored for those models only, with a warning that
-    names them. OpenCode's and OMP's amount is global, so only the launch model counts.
+  - A model whose window the server does not report uses the agent's own default. With `--verbose`, an
+    explicit nonzero ratio produces a warning that names that model. OpenCode, OMP and FreeHand size the
+    amount from the launch model's window.
     `--context-length` counts as a reported window.
   - Pi keeps the original messages. OpenCode turns the kept part into text: tool output is cut to
     1,250 characters, reasoning is dropped, and attachments keep only their names.
@@ -641,6 +651,8 @@ agent-switch claude-personal --no-global-project-plans
   - OpenCode 1.x is also limited by `tail_turns` if you set it.
   - OMP's amount (`compaction.keepRecentTokens`) comes from the launch model's window, and every
     served model shares it. On a small window omp keeps less by itself.
+  - FreeHand saves the amount in new conversations as `compaction.keep_recent_tokens`. Resumed
+    conversations use their saved amount. The setting applies to both automatic and fallback summaries.
 
 ### Reasoning and sampling
 
@@ -667,6 +679,19 @@ agent-switch claude-personal --no-global-project-plans
 - `--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty` and `--presence-penalty`
   are set in the agent's own requests, not on the server. Unset keeps the model's recommended
   sampling; a value the agent cannot send is ignored with a warning.
+- FreeHand uses `--reasoning-effort` as the starting level. Use `-- -c --effort low` when resuming
+  or `/effort low` during a conversation. A new launch resets the profile's `/effort` choice even
+  with `--persist`. Resumed conversations keep their saved request settings.
+  - FreeHand 0.1.6 chooses the request fields by host and model name. It can display a level
+    without sending it for an unrecognized name. For example, it sends `reasoning_effort` for
+    `qwen3-local` and `a/qwen3-local`, but omits it for `generic`.
+  - Sampling and thinking switches use each server's fields. For example, llama.cpp gets
+    `repeat_penalty`. On llama.cpp and vLLM, `--reasoning off` or `--reasoning-effort none` sets
+    `chat_template_kwargs.enable_thinking` to `false` and sends `reasoning_effort` as JSON `null`.
+    On Ollama they send `reasoning_effort: "none"`.
+    FreeHand may still display `low` if the model has no known off level. Routed launches reject
+    native `--effort none` because it can conflict with saved thinking switches. Start a new
+    conversation to change the on/off setting. Some models always use reasoning.
 - `--max-tokens` caps one reply. The default is a quarter of the context window, up to 32,000, and
   it is capped at half the window so the conversation keeps room. Qwen can lower the request's
   cap further when the prompt uses more of the window.
@@ -679,6 +704,7 @@ config, and agent-switch writes nothing into the agent's own config. The one exc
 [Plan files](#plan-files)).
 
 - Only the shared flags apply: the MCP flags, `--yolo` and claude's `--project-plans`.
+  FreeHand requires a local server route for session MCP and skills.
 - Flags that only make sense with a local model server fail with "needs --url or --provider":
   `--model` and a positional model, `--context-length`, `--max-tokens`, `--reasoning`,
   `--reasoning-effort`, `--temperature`, `--top-p`, `--top-k`, `--min-p`, `--repetition-penalty`,
@@ -741,8 +767,8 @@ agent-switch codex-personal --mcp-stdio 'blender:"uv run --directory ~/blender-m
 ```
 
 - Name lookup: the exact subcommands (`claude`, `codex`, `opencode`, `pi`, `omp`, `dsh`, `dsh-tui`,
-  `dst`, `qwen`) always win. Otherwise `dsh-tui-<x>` is dsh-tui, `dsh-<x>` is dsh, and `claude-<x>`,
-  `codex-<x>`, `opencode-<x>`, `pi-<x>`, `omp-<x>` and `qwen-<x>` are that agent. Anything else is "No such
+  `dst`, `qwen`, `freehand`) always win. Otherwise `dsh-tui-<x>` is dsh-tui, `dsh-<x>` is dsh, and `claude-<x>`,
+  `codex-<x>`, `opencode-<x>`, `pi-<x>`, `omp-<x>`, `qwen-<x>` and `freehand-<x>` are that agent. Anything else is "No such
   command".
 - The alias replaces only the program name. agent-switch runs
   `bash -ic '<name> "$@"' agent-switch <agent args>`, so the function must pass `"$@"` on to the
@@ -751,7 +777,8 @@ agent-switch codex-personal --mcp-stdio 'blender:"uv run --directory ~/blender-m
   Windows), and the name must exist in `bash -ic` as a function, alias or file.
 - An alias whose definition mentions `agent-switch` is refused, because it would call itself.
 - Native mode (no `--url`/`--provider`) works for every kind of alias. `omp-*` runs natively only
-  without `--skill`, `--skill-set` and MCP flags.
+  without `--skill`, `--skill-set` and MCP flags. `freehand-*` uses the profile selected by the alias
+  in native mode. Local launches use `agent-switch freehand` so agent-switch can set `FREEHAND_HOME`.
 - Local model mode works for `claude-*` and `opencode-*`, whose session settings travel as env
   vars and flags that a forwarding function keeps, and for `codex-*`, which then starts plain
   `codex` on the alias's `~/.<alias>` history (see [Session history](#session-history)). With
@@ -944,6 +971,7 @@ agent-switch claude --skill https://github.com/user/repo/tree/main/skills/my-ski
 | Pi | `<agent dir>/skills`. Native mode sets an overlay `PI_CODING_AGENT_DIR` linked to your Pi home. | The injected skill wins over `~/.pi/agent/skills` and `~/.agents/skills`; project `.pi/skills` and `.agents/skills` win, as do a same-name skill from a `skills` entry in user or project `settings.json` and pi's own `--skill`. A `!name` pattern in `settings.json` or `--no-skills` hides the injected skill. From `~/.pi/agent/skills`, only top-level skill folders of the same name are hidden; same-name `*.md` files at its root and nested `SKILL.md` folders still load. With native `--skill`, user `settings.json` paths that start with `../` do not resolve. If a persisted session already has its own unowned `skills` folder, injection stops with an error instead of replacing it. |
 | OMP | `<agent dir>/skills`. Native mode sets an overlay `PI_CODING_AGENT_DIR` linked to your omp agent dir; `--url` mode uses the session agent dir. | The injected skill wins over the other skills in your agent dir's `skills` and over `~/.agents/skills`, Claude Code, Codex and omp plugin skills. Project `.omp/skills` and `skills.customDirectories` win. `--no-skills` hides it, and omp's `--skills` patterns filter it like any skill. |
 | Qwen Code | Routed mode uses `<session>/skills`. Native mode appends it to `skills.directories` for the invocation and keeps your Qwen home. | Project skills win. In native mode your existing personal skills, including configured directories, also keep precedence. |
+| FreeHand | Local launches use `$FREEHAND_HOME/skills`. | Trusted project skills win over session skills. |
 | dsh | A `--patch` row sets `skill-filesystem` `customSkillDirs`. | In the `headless` profile, the injected skill wins over `$DSH_HOME/skills` and `~/.agents/skills`; project `.dsh/skills` and `.agents/skills` win. In the `web` profile, a same-name skill the agent preset finds (project, `$DSH_HOME/skills`, `~/.agents/skills`) wins. The session row replaces an explicit `skill-filesystem` config in your profile. |
 | dsh-tui / dst | `preset-patch` rows add the session folder to the `standard`, `ptc`, and `liangshen` presets. The profile must export `./preset-patch`; the gate checks its runtime target, while its error asks for dsh-tui 0.17 or newer. The presets also need dsh 0.1.7 or newer. | Same order as dsh. `cordis`, `minimal`, and other unsupported profile presets do not receive injected skills; agent-switch warns when it knows the selected preset. |
 

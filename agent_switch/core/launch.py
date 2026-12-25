@@ -379,6 +379,7 @@ def _connect(
     target: Target,
     needs: tuple = (),
     proxy_models: Optional[list[dict]] = None,
+    proxy_model_separator: str = ":",
 ) -> tuple:
     global _active_target
     _active_target = target
@@ -401,6 +402,7 @@ def _connect(
                 needs,
                 allow_load = load.allow_load,
                 proxy_models = proxy_models,
+                model_separator = proxy_model_separator,
             )
             base, token = proxy.start_proxy(routes, (target.upstreams[0], keys[0]))
         except ProviderError as exc:

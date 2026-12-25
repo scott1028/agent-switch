@@ -2,7 +2,7 @@
 
 ![agent-switch mascot](docs/mascot.png)
 
-**Run Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi), Qwen Code, or DeepSeek Harness on your
+**Run Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi), Qwen Code, FreeHand, or DeepSeek Harness on your
 own model server with one command. Your usual agent settings stay unchanged.**
 
 ![agent-switch starts OpenCode and lists the models from the connected servers](docs/agent-switch-opencode.gif)
@@ -17,7 +17,7 @@ own model server with one command. Your usual agent settings stay unchanged.**
 | **Your own servers** | Works with the model servers people usually run: Ollama, LM Studio, llama-server, vLLM, and other OpenAI-compatible servers. | `agent-switch codex --provider ollama` |
 | **Your setup stays as it is** | Leave out `--url` and `--provider`, and the agent runs as usual, with its own model, account, and settings. | `agent-switch claude` |
 | **Keep your main model** | The agent keeps its usual model and gets a local model as a helper it can hand work to. | `agent-switch claude --url http://127.0.0.1:8080 --as-subagent` |
-| **Agents** | Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi, `omp`), Qwen Code (`qwen`), and DeepSeek Harness (`dsh`, `dsh-tui`, or `dst`). | `agent-switch pi --provider lmstudio` |
+| **Agents** | Claude Code, Codex, OpenCode, Pi, OMP (oh-my-pi, `omp`), Qwen Code (`qwen`), FreeHand (`freehand`), and DeepSeek Harness (`dsh`, `dsh-tui`, or `dst`). | `agent-switch pi --provider lmstudio` |
 
 ## Install
 
@@ -176,6 +176,27 @@ agent-switch qwen --url http://127.0.0.1:8080 --persist -- --continue
 ```
 
 Tested with Qwen Code 0.29.1. [Qwen Code setup and routing](docs/reference.md#qwen-code).
+
+## FreeHand
+
+Install the CLI with `uv tool install freehand-ai`. To run it against an OpenAI-compatible server:
+
+```bash
+agent-switch freehand --url http://127.0.0.1:19090 --model my-model -- -p 'Summarize this repository'
+```
+
+Local launches put FreeHand's Chat Completions settings, mounted MCP servers, and injected skills in a private
+`FREEHAND_HOME`. Use `--persist` with a single direct server to keep sessions between runs. Omit `--url` and
+`--provider` to use your usual FreeHand settings and login. Session MCP and skill flags require a local server route.
+`agent-switch freehand-<name>` runs your Bash alias, function, or script with its own native FreeHand profile.
+FreeHand does not support `--yolo` or `--as-subagent`.
+
+Use `--compact-at 0.85` to enable automatic summaries at 85% of a known context window.
+Use `--compact-keep 0.3` to keep the most recent 30% of the model's context window when a new conversation
+compacts. The default is 20% with a known window. Pass `0` to use FreeHand's own 20,000-token default.
+Resumed conversations retain their compaction settings. FreeHand chooses which Chat Completions fields to send
+for the selected [reasoning level](docs/reference.md#reasoning-and-sampling). With `--reasoning off`, the UI may
+still show a level such as `low`.
 
 ## DeepSeek Harness
 

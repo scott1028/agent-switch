@@ -11,7 +11,7 @@ import typer
 import typer._completion_shared as _typer_completion  # no public hook for Typer's bash setup
 from typer.core import TyperGroup
 
-from agent_switch.agents import claude, codex, dsh, omp, opencode, pi, qwen
+from agent_switch.agents import claude, codex, dsh, freehand, omp, opencode, pi, qwen
 from agent_switch.core import completion
 from agent_switch.core.launch import _ALIAS_KIND_META, _ALIAS_META
 from agent_switch.core.options import _PASSTHROUGH, _PassthroughCommand
@@ -19,7 +19,7 @@ from agent_switch.core.storage import _agent_switch_home
 
 # `dsh-tui-<x>` must win over `dsh-<x>`, so the longer kinds come first; the suffix keeps the
 # whole name inside the shell-safe characters _check_alias accepts.
-_ALIAS_KIND = re.compile(r"(dsh-tui|dsh|claude|codex|opencode|pi|omp|qwen)-[A-Za-z0-9._-]+")
+_ALIAS_KIND = re.compile(r"(dsh-tui|dsh|claude|codex|freehand|opencode|pi|omp|qwen)-[A-Za-z0-9._-]+")
 
 
 class _AliasGroup(TyperGroup):
@@ -65,7 +65,7 @@ start_app = typer.Typer(
     "modified unless you ask for it with claude's --global-project-plans. Repeat --url to put "
     "several model servers behind one session proxy; see "
     "<agent> --help. "
-    "A name like claude-<x>, codex-<x>, opencode-<x>, pi-<x>, omp-<x>, qwen-<x>, dsh-<x> or dsh-tui-<x> "
+    "A name like claude-<x>, codex-<x>, freehand-<x>, opencode-<x>, pi-<x>, omp-<x>, qwen-<x>, dsh-<x> or dsh-tui-<x> "
     "runs your own bash function, alias or script of that name as that agent, through `bash -ic`.",
     no_args_is_help = True,
     context_settings = {"help_option_names": ["-h", "--help"]},
@@ -128,8 +128,8 @@ _MCP_EPILOG = (
     "reserve); R is 0.5-0.95, and dsh uses it only with --profile headless.\n\n"
     "Reply length\n"
     "| agent | --max-tokens N | unset\n"
-    "| opencode, pi, omp, dsh, qwen | N, cap window/2 | min(window/4, 32,000)\n"
     "| claude, codex | not available | the agent's own limit\n"
+    "| other agents | N, cap window/2 | min(window/4, 32,000)\n"
     "window = --context-length, else the server's (250,000 if none)\n\n"
     "Examples\n"
     "agent-switch claude --mcp context7\n"
@@ -188,3 +188,17 @@ start_app.command(
 start_app.command(
     "qwen", cls = _PassthroughCommand, context_settings = _PASSTHROUGH, epilog = _MCP_EPILOG
 )(qwen.qwen)
+start_app.command(
+    "freehand", cls = _PassthroughCommand, context_settings = _PASSTHROUGH,
+    epilog = (
+        "FreeHand session\n"
+        "With --url or --provider, mount MCP servers and skills in an isolated\n"
+        "FreeHand profile. Use --persist with one direct server to retain sessions.\n"
+        "--compact-at enables summaries at a fraction of the model window.\n"
+        "--compact-keep sets retention for new conversations. Pass 0 to use\n"
+        "FreeHand's 20,000-token default. Resumed conversations keep their setting.\n"
+        "FreeHand does not support --yolo or --as-subagent.\n"
+        "Without a server, FreeHand and freehand-<x> aliases use their own settings.\n"
+        "Pass FreeHand arguments after --, for example -- -p 'Summarize this repository'."
+    ),
+)(freehand.freehand)
